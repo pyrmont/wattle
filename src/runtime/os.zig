@@ -779,8 +779,9 @@ fn selfEntries() []const corefn.Entry {
         var acc: []const corefn.Entry = &.{};
         acc = acc ++ [_]corefn.Entry{
             corefn.reg("os/exit", &nfunExit, @src(), "(os/exit)\n(os/exit code)\n(os/exit code force)", "Exits from Wattle with the exit status code, 0 if omitted. If code is not an integer, " ++
-                "exits with status 1. If force is truthy, exits immediately and " ++
-                "skips cleanup code."),
+                "exits with status 1. The runtime shuts down first whether or not force is truthy, " ++
+                "which runs every finalizer and closes every file opened with ^file/open. If force is truthy, exits " ++
+                "without running the handlers registered with the C library's atexit."),
             corefn.reg("os/which", &nfunWhich, @src(), "(os/which)\n(os/which name)", "Checks the current operating system. If name is nil or false or omitted, returns one of:\n\n" ++
                 "- :windows\n\n- :macos\n\n" ++
                 "- :web - WebAssembly (emscripten)\n\n- :wasi - WebAssembly System Interface\n\n" ++

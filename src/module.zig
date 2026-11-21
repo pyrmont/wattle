@@ -1177,10 +1177,22 @@ pub fn length(v: Value) Error!usize {
 ///
 /// Nothing signals the shutdown to a module's own thread, so such a thread
 /// cannot wait for it. A module should stop the thread from a finalizer
-/// instead: let an abstract value own the thread and join it in the `gc`
+/// instead: let an abstract value own the thread and stop it in the `gc`
 /// callback passed to `define`. Teardown runs every finalizer before it
-/// releases the loop, so a join there finishes while the `Loop` is still
-/// valid.
+/// releases the loop, so a thread stopped there finishes while the `Loop` is
+/// still valid.
+///
+/// Teardown runs that finalizer even when the thread has not finished and the
+/// posted callback that would release the value has not run. This happens
+/// when `ev/cancel` cancels the waiting fiber and when a program calls
+/// `os/exit`, with or without its force argument. A join in the finalizer
+/// returns only once the thread finishes, so a thread that can block on I/O
+/// without a deadline is unblocked before the join, for example by shutting
+/// down its socket, or is detached instead. A detached thread does not `post`
+/// after the finalizer has run, and the state it shares with the finalizer is
+/// allocated outside the abstract value, because teardown releases the
+/// payload when the finalizer returns. Whichever of the two finishes second
+/// frees that state.
 ///
 /// In a build without the event loop, this function raises an error at run
 /// time with the message "event loop not enabled".
