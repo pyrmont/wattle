@@ -26,6 +26,7 @@
 // ==========================================================================
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 // ==========================================================================
 // Project imports
@@ -314,6 +315,10 @@ fn joinAndSelectReadAnIndexedAbstract() void {
 /// iterator, so both take a block, borrowed from an array or a tuple and
 /// copied from an abstract.
 ///
+/// The command is a shell given `exit 3`, in runs of two, so the status is 3
+/// only if all three arguments are copied across the run boundary. Windows has
+/// no `sh` on its default `PATH`, so the command there is `cmd`.
+///
 /// Each half is left out of the source where its subsystem is not in the
 /// build, which is what `coreOptional` answers. A Janet program resolves every
 /// symbol when it compiles, so a branch that would not run still refuses to
@@ -342,9 +347,15 @@ fn theGatheringSitesReadAnIndexedAbstract() void {
         \\       (string/has-prefix? "bad array length"
         \\                           (let [r (protect (ffi/write ![:u8 3] (sites/held 2 1 2)))] (get r 1))))
     ;
-    const execute =
+    const command = if (builtin.target.os.tag == .windows)
+        \\["cmd" "/c" "exit 3"]
+    else
+        \\["sh" "-c" "exit 3"]
+    ;
+    const execute = "(def command " ++ command ++ ")\n" ++
         \\(check "os/execute takes its arguments from an abstract"
-        \\       (= 0 (os/execute (sites/held 1 "true") :p)))
+        \\       (= 3 (os/execute (apply sites/held 2 command) :p)
+        \\            (os/execute command :p)))
         \\(check "and an empty one is still refused"
         \\       (= "expected at least 1 command line argument"
         \\          (let [r (protect (os/execute (sites/held 1) :p))] (get r 1))))
