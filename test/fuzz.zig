@@ -95,7 +95,7 @@ fn compileBody(env: *tables.Table, data: []const u8) void {
             // ordinary.
             _ = harness.raised(
                 compiler_primitives.compileLintImpl,
-                .{ form, env, where, null },
+                .{ form, env, where, null, null },
             );
         }
     }

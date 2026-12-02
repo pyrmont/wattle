@@ -95,7 +95,11 @@ pub const CompileStatus = enum(u32) {
 };
 
 /// One compilation: the scope chain, the bytecode being emitted, the source
-/// map beside it, the lints, and the result.
+/// map beside it, the lints, the dependencies, and the result.
+///
+/// `deps` is the array `(compile ...)` appends dependency entries to, or null.
+/// `deps_start` is its count when the compilation began, and
+/// `recordDependency` checks for a duplicate only from that index.
 pub const Compiler = struct {
     scope: ?*Scope = null,
     buffer: std.ArrayListUnmanaged(u32) = .empty,
@@ -106,6 +110,8 @@ pub const Compiler = struct {
     current_mapping: functions.SourceMapping = .{},
     recursion_guard: c_int = 0,
     lints: ?*arrays.Array = null,
+    deps: ?*arrays.Array = null,
+    deps_start: usize = 0,
     is_redef: bool = false,
 
     /// The index the next instruction will occupy, as the signed label the
@@ -118,6 +124,30 @@ pub const Compiler = struct {
     /// place that says so.
     pub fn here(self: *const Compiler) i32 {
         return @intCast(self.buffer.items.len);
+    }
+};
+
+/// The kind of a dependency entry, as the keyword `(compile ...)` records.
+///
+/// `def` and `var` are bindings the form's top scope creates. `use` is a
+/// global resolved outside any function the form defines, and `fn_use` one
+/// resolved inside such a function. `macro` is a macro the compiler expanded.
+pub const DependencyKind = enum {
+    def,
+    @"var",
+    use,
+    fn_use,
+    macro,
+
+    /// This kind as the keyword a dependency entry records.
+    fn keyword(self: DependencyKind) []const u8 {
+        return switch (self) {
+            .def => "def",
+            .@"var" => "var",
+            .use => "use",
+            .fn_use => "fn-use",
+            .macro => "macro",
+        };
     }
 };
 
@@ -307,19 +337,23 @@ pub fn compile(
     environment: *tables.Table,
     where: ?strings.String,
 ) raise.Error!CompileResult {
-    return compileLintImpl(source, environment, where, null);
+    return compileLintImpl(source, environment, where, null, null);
 }
 
 /// The whole compile pass: a fresh compiler, the root scope, the form, the
 /// return, and the verified definition.
+///
+/// `lints` and `deps` are arrays the pass appends lints and dependency
+/// entries to, or null for none.
 pub fn compileLintImpl(
     source: repr.Value,
     environment: *tables.Table,
     where: ?strings.String,
     lints: ?*arrays.Array,
+    deps: ?*arrays.Array,
 ) raise.Error!CompileResult {
     var compiler: Compiler = undefined;
-    initCompiler(&compiler, environment, where, lints);
+    initCompiler(&compiler, environment, where, lints, deps);
 
     var root_scope: Scope = undefined;
     pushScope(&root_scope, &compiler, .{ .function = true, .top = true }, "root");
@@ -438,12 +472,17 @@ pub fn gettarget(options: FormOptions) Slot {
 /// Installs `compile` into `env`.
 pub fn libCompile(env: *tables.Table) void {
     const entries = comptime [_]corefn.Entry{
-        corefn.reg("compile", &nfunCompile, @src(), "(compile ast)\n(compile ast env)\n(compile ast env source)\n(compile ast env source lints)", "Compiles an Abstract Syntax Tree (ast) into a function. " ++
+        corefn.reg("compile", &nfunCompile, @src(), "(compile ast)\n(compile ast env)\n(compile ast env source)\n(compile ast env source lints)\n(compile ast env source lints deps)", "Compiles an Abstract Syntax Tree (ast) into a function. " ++
             "Pair the compile function with parsing functionality to implement " ++
             "eval. Returns a new function and does not modify ast. Returns an error " ++
             "table with keys :line, :column, and :error if compilation fails. " ++
             "If a lints array is given, linting messages will be appended to the array. " ++
-            "Each message will be a tuple of the form `(level line col message)`."),
+            "Each message will be a tuple of the form `(level line col message)`. " ++
+            "If deps is an array, a vector `[kind sym]` is appended to it for each global binding " ++
+            "the form defines or uses, once for each pair. kind is `:def` or `:var` for a binding " ++
+            "the form's top level creates, `:use` for a global used outside any function the form " ++
+            "defines, `:fn-use` for a global used inside such a function, and `:macro` for a macro " ++
+            "the compiler expanded."),
     };
     corefn.install(env, entries);
 }
@@ -716,6 +755,34 @@ pub fn recordError(compiler: *Compiler, message: ?[*:0]const u8) void {
     compiler.result.@"error" = message;
 }
 
+/// Appends `[kind symbol]` to the compiler's dependency array unless this
+/// compilation has already appended that pair.
+///
+/// This function does nothing if the caller passed no dependency array. It
+/// raises if the array cannot grow.
+pub fn recordDependency(
+    compiler: *Compiler,
+    kind: DependencyKind,
+    symbol: [*:0]const u8,
+) raise.Error!void {
+    const deps = compiler.deps orelse return;
+    const kind_value = value.fromBytes(kind.keyword(), .keyword);
+    const kind_name = wrap.toKeyword(kind_value);
+    if (deps.data) |data| {
+        for (data[compiler.deps_start..deps.count]) |entry| {
+            const pair = vectors.toVector(entry) orelse continue;
+            if (pair.count != 2) continue;
+            const recorded_kind = vectors.at(pair, 0);
+            const recorded_symbol = vectors.at(pair, 1);
+            if (!wrap.isKeyword(recorded_kind) or !wrap.isSymbol(recorded_symbol)) continue;
+            if (wrap.toKeyword(recorded_kind) == kind_name and
+                wrap.toSymbol(recorded_symbol) == symbol) return;
+        }
+    }
+    var pair = [2]repr.Value{ kind_value, wrap.fromSymbol(symbol) };
+    try arrays.push(deps, wrap.fromVector(vectors.fromSlice(&pair)));
+}
+
 /// Resolves `symbol` to a slot: a local, a captured environment slot, or a
 /// global binding.
 pub fn resolve(compiler: *Compiler, symbol: [*:0]const u8) raise.Error!Slot {
@@ -968,7 +1035,7 @@ pub fn valueImpl(options: FormOptions, original_value: repr.Value) raise.Error!S
 /// program reads.
 fn nfunCompile(argv: []repr.Value) raise.Error!repr.Value {
     try vm_lifecycle.sandboxAssert(vm_lifecycle.Sandbox.of(&.{"compile"}));
-    try args_core.arity(argv, 1, 4);
+    try args_core.arity(argv, 1, 5);
 
     // The fiber's environment is created on demand: `.env` is null on a fiber
     // nobody has given one to. Unwrapping it here trapped instead, and the
@@ -1003,7 +1070,12 @@ fn nfunCompile(argv: []repr.Value) raise.Error!repr.Value {
     else
         null;
 
-    const result = try compileLintImpl(argv[0], env, source, lints);
+    const deps: ?*arrays.Array = if (argv.len >= 5 and !repr.checkType(argv[4], repr.Tag.nil))
+        try args_core.getArray(argv, 4)
+    else
+        null;
+
+    const result = try compileLintImpl(argv[0], env, source, lints, deps);
     if (result.status == .ok) {
         return wrap.fromFunction(functions.thunk(result.funcdef.?));
     }
@@ -1088,6 +1160,7 @@ fn expandMacroOnce(compiler: *Compiler, val: repr.Value) raise.Error!Expansion {
     {
         return .done;
     }
+    try recordDependency(compiler, .macro, name);
     return .{ .expanded = try runMacro(compiler, val, binding.value) orelse return .done };
 }
 
@@ -1097,6 +1170,7 @@ fn initCompiler(
     environment: *tables.Table,
     where: ?strings.String,
     lints: ?*arrays.Array,
+    deps: ?*arrays.Array,
 ) void {
     compiler.* = .{
         .scope = null,
@@ -1114,8 +1188,23 @@ fn initCompiler(
         .current_mapping = .{ .line = -1, .column = -1 },
         .recursion_guard = config.recursion_guard,
         .lints = lints,
+        .deps = deps,
+        .deps_start = if (deps) |array| array.count else 0,
         .is_redef = repr.truthy(tables.getKeyword(environment, "redef")),
     };
+}
+
+/// Whether the current scope is inside a function the form defines, rather
+/// than in the form's own top-level code.
+///
+/// The root scope is the one function scope with the top flag, so any other
+/// function scope on the chain is a function the form defines.
+fn insideFunction(compiler: *Compiler) bool {
+    var scope = compiler.scope;
+    while (scope) |current| : (scope = current.parent) {
+        if (current.flags.function and !current.flags.top) return true;
+    }
+    return false;
 }
 
 /// Files a lint, formatting the message only where anyone is listening.
@@ -1394,6 +1483,7 @@ fn resolveGlobal(compiler: *Compiler, symbol: [*:0]const u8) raise.Error!Slot {
             return cslot(wrapNil());
         },
     }
+    try recordDependency(compiler, if (insideFunction(compiler)) .fn_use else .use, symbol);
 
     switch (binding.deprecation) {
         .none => {},

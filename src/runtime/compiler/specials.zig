@@ -144,6 +144,7 @@ fn bindDefinitionLeaf(
         // function scope it just pushed, so it never reaches this branch.
         const table = tables.clone(attributes orelse unreachable);
         entry = table;
+        try compiler_primitives.recordDependency(compiler, .def, symbol);
         tables.put(table, value.fromBytes("source-map", .keyword), wrap.fromTuple(makeSourceMap(compiler)));
         redef = compiler.is_redef;
         if (redef) tables.put(table, value.fromBytes("redef", .keyword), wrap.fromTrue());
@@ -224,6 +225,7 @@ fn bindVariableLeaf(
         // `specialFn` destructuring its named parameters, is inside the
         // function scope it just pushed, so it never reaches this branch.
         const entry = tables.clone(attributes orelse unreachable);
+        try compiler_primitives.recordDependency(compiler, .@"var", symbol);
         var reference: *arrays.Array = undefined;
         if (compiler.is_redef) {
             const old_binding = registry.resolveExt(compiler.env.?, symbol);
