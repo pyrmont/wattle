@@ -83,16 +83,24 @@ Finding the form at the cursor needs the Tree-sitter parser above.
 | `<localleader>e`  | evaluate the selection, in Visual mode          |
 | `<localleader>eb` | load the buffer in a new environment            |
 | `<localleader>ei` | interrupt the running evaluation                |
-| `<localleader>el` | open the log                                    |
 | `<localleader>ec` | clear the results shown in the buffer           |
+| `<localleader>ls` | open the log in a horizontal split              |
+| `<localleader>lv` | open the log in a vertical split                |
+| `<localleader>lt` | open the log in a new tab page                  |
+| `<localleader>lq` | close the log's windows in the tab page         |
 | `K`               | show the documentation of the symbol            |
 
 `K` shows the documentation of the binding as it is defined in the buffer's
 environment, so a function defined in the file shows its own docstring.
 
 The commands are `:WattleEval` (the whole buffer, or a range of lines),
-`:WattleLoad`, `:WattleInterrupt`, `:WattleLog`, `:WattleClear` and
-`:WattleRestart`.
+`:WattleLoad`, `:WattleInterrupt`, `:WattleLog` (with `split`, the default,
+`vsplit` or `tab`), `:WattleLogClose`, `:WattleClear` and `:WattleRestart`.
+
+A log mapping opens nothing if a window of the current tab page already shows
+the log. After a split, the cursor stays in the code's window, and after `lt`
+it is in the new tab page. `lq` leaves the log open if its window is the last
+in the tab page.
 
 In the buffer, a result is shown as `=> value`, an error as `!! message` and
 a warning as `?? message`. A warning says that a result shown may be out of

@@ -216,19 +216,52 @@ vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "InsertEnter" }, {
   end,
 })
 
--- Opens the log in a split, unless a window of the current tab page shows
--- it. The floating window is closed first.
-function M.log()
-  hud_close()
-  local buf = log_buffer()
+-- The windows of the current tab page that show the log, other than the
+-- floating window.
+local function log_windows()
   local tab = vim.api.nvim_get_current_tabpage()
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.api.nvim_win_get_tabpage(win) == tab then return end
+  local wins = {}
+  for _, win in ipairs(vim.fn.win_findbuf(log_buffer())) do
+    if win ~= hud.win and vim.api.nvim_win_get_tabpage(win) == tab then
+      table.insert(wins, win)
+    end
   end
-  vim.cmd("botright split")
+  return wins
+end
+
+local log_layouts = {
+  split = "botright split",
+  vsplit = "botright vsplit",
+  tab = "tab split",
+}
+
+-- Opens the log in a horizontal split, a vertical split or a new tab page,
+-- as layout names, or in a horizontal split if layout is nil. Nothing is
+-- opened if a window of the current tab page shows the log. The floating
+-- window is closed first. After a split, the cursor returns to the window
+-- it was in.
+function M.log(layout)
+  layout = layout or "split"
+  local cmd = log_layouts[layout]
+  if not cmd then
+    vim.notify("wattle: unknown log layout: " .. layout, vim.log.levels.ERROR)
+    return
+  end
+  hud_close()
+  if #log_windows() > 0 then return end
+  local buf = log_buffer()
+  vim.cmd(cmd)
   vim.api.nvim_win_set_buf(0, buf)
   vim.api.nvim_win_set_cursor(0, { vim.api.nvim_buf_line_count(buf), 0 })
-  vim.cmd("wincmd p")
+  if layout ~= "tab" then vim.cmd("wincmd p") end
+end
+
+-- Closes the windows of the current tab page that show the log. A window
+-- that is the last of its tab page stays open.
+function M.log_close()
+  for _, win in ipairs(log_windows()) do
+    pcall(vim.api.nvim_win_close, win, false)
+  end
 end
 
 ---------------------------------------------------------------------------
@@ -661,7 +694,10 @@ function M.attach(buf)
   map("x", "e", M.eval_selection, "Evaluate the selection")
   map("n", "eb", M.load, "Load the buffer")
   map("n", "ei", M.interrupt, "Interrupt the evaluation")
-  map("n", "el", M.log, "Open the evaluation log")
+  map("n", "ls", function() M.log("split") end, "Open the log in a horizontal split")
+  map("n", "lv", function() M.log("vsplit") end, "Open the log in a vertical split")
+  map("n", "lt", function() M.log("tab") end, "Open the log in a new tab page")
+  map("n", "lq", M.log_close, "Close the log windows")
   map("n", "ec", M.clear, "Clear the results in the buffer")
   vim.keymap.set("n", "K", M.doc, { buffer = buf, desc = "Show the documentation of the symbol" })
 end
