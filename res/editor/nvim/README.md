@@ -104,7 +104,11 @@ in the tab page.
 
 In the buffer, a result is shown as `=> value`, an error as `!! message` and
 a warning as `?? message`. A warning says that a result shown may be out of
-date, or repeats a compile warning.
+date, or repeats a compile warning. A result or a warning for a form
+evaluated earlier, such as a form evaluated again after a redefinition, is
+shown on the line where the form starts now, and is not shown if that line
+was deleted. The server identifies each form by a key, and an extmark at the
+form's start records where it is.
 
 The log, `wattle://log`, holds everything the code printed, every result in
 full, and the stack of each error. It is divided into sections, each under a

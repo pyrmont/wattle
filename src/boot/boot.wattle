@@ -7512,7 +7512,9 @@
 ; replies to stdout. Each file has a session: its environment, which is also
 ; its entry in module/cache, and the forms evaluated in it that define a
 ; binding. A form that redefines a binding causes the forms whose values depend
-; on it to be evaluated again, in dependency order.
+; on it to be evaluated again, in dependency order. Each evaluated form has a
+; key, which the replies about it carry, so that a client can locate the form
+; after the file is edited.
 
 (def- serve-default-limit 4096)
 
@@ -7576,13 +7578,14 @@
 (defn- serve-warn
   """
   Sends a warn reply to request id with text. If record is non-nil, the reply
-  has its position, and if path is non-nil, the reply has path.
+  has its position and key, and if path is non-nil, the reply has path.
   """
   [id text record path]
   (def msg !{:id id :tag "warn" :text text})
   (when record
     (put! msg :line (record :line))
-    (put! msg :col (record :col)))
+    (put! msg :col (record :col))
+    (put! msg :key (record :key)))
   (when path (put! msg :path path))
   (serve-send msg))
 
@@ -7598,12 +7601,12 @@
 
 (defn- serve-record
   """
-  Returns the history record of form at line and col, built from deps, the
-  entries ^compile appended. :defs lists the bindings the form defines, :refs
+  Returns the history record of form at line and col with key, built from
+  deps, the entries ^compile appended. :defs lists the bindings the form defines, :refs
   maps each binding it uses to a table of the kinds of use, and :entries is
   entries, the keys from ^serve-entry-key of the bindings it defines.
   """
-  [form line col deps entries]
+  [form line col key deps entries]
   (def defs ![])
   (def refs !{})
   (each [kind sym] deps
@@ -7612,17 +7615,20 @@
       (do
         (unless (get refs sym) (put! refs sym !{}))
         (put! (get refs sym) kind true))))
-  !{:form form :line line :col col :defs defs :refs refs :entries entries})
+  !{:form form :line line :col col :key key :defs defs :refs refs :entries entries})
 
 (defn- serve-remember
   """
   Adds record to the history of session, in place of the records that defined
-  the same bindings. A record that defines no binding is kept instead in the
-  expressions of session, in place of the one at the same line. Returns the
-  bindings that an earlier record defined.
+  the same bindings and the record with the same key. A record that defines
+  no binding is kept instead in the expressions of session, by its key. An
+  expression with the same key is removed, and if positional is true, so is
+  an expression at the same line and column. Returns the bindings that an
+  earlier record defined.
   """
-  [session record]
+  [session record positional]
   (def definers (session :definers))
+  (def key (record :key))
   (def changed ![])
   (each sym (record :defs)
     (when-let [old (get definers sym)]
@@ -7630,14 +7636,24 @@
       (put! old :defs (filter #(not= $ sym) (old :defs))))
     (put! definers sym record))
   (def history (session :history))
+  ; A record with the same key is an earlier evaluation of the same form. The
+  ; bindings that only it defined no longer have a defining record.
+  (each old history
+    (when (= key (old :key))
+      (each sym (old :defs)
+        (when (= old (get definers sym)) (put! definers sym nil)))
+      (put! old :defs [])))
   (def kept (filter (fn [r] (not (empty? (r :defs)))) history))
   (array/clear! history)
   (array/concat! history kept)
+  (def exprs (session :exprs))
+  (each [k r] (pairs exprs)
+    (when (or (= k key)
+              (and positional (= (r :line) (record :line)) (= (r :col) (record :col))))
+      (put! exprs k nil)))
   (if (empty? (record :defs))
-    (put! (session :exprs) (record :line) record)
-    (do
-      (put! (session :exprs) (record :line) nil)
-      (array/push! history record)))
+    (put! exprs key record)
+    (array/push! history record))
   changed)
 
 (defn- serve-affected
@@ -7687,16 +7703,16 @@
 (defn- serve-eval
   """
   Compiles and runs form in session and sends the replies for it. line and
-  col are the form's position. opts is a table with the request's :id and
+  col are the form's position and key its key. opts is a table with the request's :id and
   :limit, and :reeval set for a form evaluated again because of a dependency.
   Returns the record of the form, or nil if it did not compile.
   """
-  [session form line col opts]
+  [session form line col key opts]
   (def id (opts :id))
   (def env (session :env))
   (def where (session :where))
   (defn reply [tag & kvs]
-    (def msg (table :id id :tag tag |kvs))
+    (def msg (table :id id :tag tag :key key |kvs))
     (when (opts :reeval) (put! msg :reeval true))
     (serve-send msg))
   (defn err-reply [text line col & kvs]
@@ -7751,7 +7767,7 @@
         (err-reply (string "evaluation stopped with status " (fiber/status f)
                            ": " (serve-text x))
                    line col))
-      (serve-record form line col deps
+      (serve-record form line col key deps
                     (seq [sym :in defined :let [entry (table/rawget env sym)] :when (table? entry)]
                       (serve-entry-key entry))))))
 
@@ -7796,25 +7812,26 @@
 
 (defn- serve-form
   """
-  Evaluates form as serve-eval does, records it in session, and evaluates
+  Evaluates form with key as serve-eval does, records it in session, and evaluates
   again the records whose values depend on a binding it redefined, unless
   (opts :no-reeval) is set. Sends a warning for each such record that is not
   evaluated again, and for each form in another file that depends on a
   binding the evaluated records define. Sends no warning if (opts :load) is
   set.
   """
-  [session form line col opts]
-  (when-let [record (serve-eval session form line col opts)]
+  [session form line col key opts]
+  (when-let [record (serve-eval session form line col key opts)]
     (def evaluated ![record])
-    (def changed (serve-remember session record))
+    (def positional (not (opts :by-key)))
+    (def changed (serve-remember session record positional))
     (unless (or (empty? changed) (opts :load))
       (def reopts (table/setproto! !{:reeval true} opts))
       (def stale ![])
       (each r (serve-affected session changed record)
         (if (or (opts :no-reeval) (empty? (r :defs)))
           (array/push! stale r)
-          (when-let [again (serve-eval session (r :form) (r :line) (r :col) reopts)]
-            (serve-remember session again)
+          (when-let [again (serve-eval session (r :form) (r :line) (r :col) (r :key) reopts)]
+            (serve-remember session again positional)
             (array/push! evaluated again))))
       (def text (string (string/join ", " (map string changed))
                         " was redefined and this form was not evaluated again"))
@@ -7826,9 +7843,12 @@
 (defn- serve-code
   """
   Parses code as source starting at line and col and evaluates each form in
-  session in turn. A parse error is reported after the forms before it.
+  session in turn. Each form is given the next key from (opts :counter), except
+  that the first is given (opts :key) if that is non-nil. A parse error is
+  reported after the forms before it.
   """
   [session code line col opts]
+  (var key (opts :key))
   (def p (parser/new))
   ; The parser counts columns from 0 and a request counts them from 1.
   (:where p line (- col 1))
@@ -7837,7 +7857,12 @@
   (while (:has-more p)
     (def wrapped (:produce p true))
     (def [fline fcol] (tuple/sourcemap wrapped))
-    (serve-form session (in wrapped 0) fline fcol opts))
+    (unless key
+      (def counter (opts :counter))
+      (put! counter :last (+ 1 (counter :last)))
+      (set key (counter :last)))
+    (serve-form session (in wrapped 0) fline fcol key opts)
+    (set key nil))
   (when (= (:status p) :error)
     (def [eline ecol] (:where p))
     (serve-send {:id (opts :id) :tag "err" :text (string "parse error: " (:error p))
@@ -7867,8 +7892,11 @@
   (if (= x json/null) nil x))
 
 (defn- serve-request
-  "Handles one line of input from the client and sends its replies."
-  [sessions line]
+  """
+  Handles one line of input from the client and sends its replies. counter
+  is a table whose :last is the last key assigned.
+  """
+  [sessions counter line]
   (def [ok req] (protect (json/decode line)))
   (cond
     (not ok)
@@ -7881,8 +7909,15 @@
       (def path (serve-field req "path"))
       (def code (or (serve-field req "code") ""))
       (def limit (if (has-key? req "limit") (serve-field req "limit") serve-default-limit))
-      (def opts !{:id id :limit limit :sessions sessions
+      (def key (serve-field req "key"))
+      (def opts !{:id id :limit limit :sessions sessions :counter counter
                   :no-reeval (= false (get req "reeval"))})
+      ; Only a key that was assigned names an earlier form. A request with a
+      ; key field, even null, comes from a client that identifies forms by key.
+      (when (= op "eval")
+        (when (has-key? req "key") (put! opts :by-key true))
+        (when (and (int? key) (<= 1 key (counter :last)))
+          (put! opts :key key)))
       (case op
         "eval"
         (serve-code (serve-session sessions path false) code
@@ -7910,6 +7945,7 @@
     (unless (= :windows (os/which))
       (os/sigaction :int (fn [] nil) true)))
   (def sessions !{})
+  (def counter !{:last 0})
   ; Only the evaluation fiber masks an interrupt. An interrupt that reaches
   ; this loop suspends the task until the event loop has run the handler, and
   ; the task then resumes at the same instruction.
@@ -7917,7 +7953,7 @@
     (def line (file/read stdin :line))
     (unless line (break))
     (unless (empty? (string/trim line))
-      (serve-request sessions line))))
+      (serve-request sessions counter line))))
 
 (defn cli-main
   """

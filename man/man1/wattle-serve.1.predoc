@@ -45,6 +45,27 @@ It also sends one for each file that imported a file that ``load`` replaced,
 since that file's imported bindings are those of the replaced environment.
 ``load`` sends no warning about the forms it evaluates.
 
+KEYS
+====
+
+**wattle serve** gives each form that it evaluates a key, a positive integer,
+and every ``ret``, ``err`` and ``warn`` reply about the form includes it. A
+form evaluated again because of a redefinition has the same key. The ``line``
+and ``col`` of a reply are the position of the form when it was sent, so a
+client that tracks the position of a form as the file is edited can locate the
+form by its key instead. Keys start from 1 each time **wattle serve** starts.
+
+An ``eval`` request with the ``key`` of an earlier form gives that key to the
+first form in its ``code``, which replaces the earlier form. A binding that
+only the earlier form defined is then not evaluated again, and no warning is
+sent about the earlier form.
+
+An expression, a form that defines no binding, in an ``eval`` request without
+a ``key`` field also replaces an earlier expression that was sent at the same
+line and column. A client that locates forms by key sends ``key`` in every
+``eval`` request, with ``null`` for a form that has no key, so that forms are
+replaced only by key.
+
 REQUESTS
 ========
 
@@ -65,6 +86,12 @@ type, which each reply to it repeats.
   environment of the file at ``path``, as ``doc`` prints it, in a ``doc``
   reply. Nothing is evaluated or recorded.
 
+``eval`` takes one more field:
+
+- ``key``:
+  The key of an earlier form, which the first form in ``code`` replaces, or
+  ``null``. A key that **wattle serve** did not assign is treated as ``null``.
+
 ``eval`` and ``load`` take two more fields:
 
 - ``limit``:
@@ -84,13 +111,14 @@ Every reply has a ``tag`` field.
 
 - ``ret``:
   The printed value of one form, in ``text``, with its position in ``line``
-  and ``col``. ``truncated`` is ``true`` when the text was cut at the limit.
+  and ``col`` and its key in ``key``. ``truncated`` is ``true`` when the text was cut at the limit.
   ``reeval`` is ``true`` for a form evaluated again because of a
   redefinition. The full value is bound to ``_`` in the environment.
 
 - ``err``:
   A parse error, a compile error, a raised error or an interruption, with the
-  message in ``text`` and the position in ``line`` and ``col``. ``stack`` lists
+  message in ``text`` and the position in ``line`` and ``col``. ``key`` is
+  the key of the form, except for a parse error. ``stack`` lists
   the frames of a raised error, each with ``name``, ``path``, ``line`` and
   ``col``.
 
@@ -99,8 +127,8 @@ Every reply has a ``tag`` field.
 
 - ``warn``:
   A compile warning, or a form whose value may be out of date, with the
-  message in ``text``. ``line`` and ``col`` give the position of the form,
-  and ``path`` is present when the form is in a file other than the
+  message in ``text``. ``line``, ``col`` and ``key`` give the position and
+  the key of the form, and ``path`` is present when the form is in a file other than the
   request's.
 
 - ``done``:
@@ -127,8 +155,8 @@ Evaluate two forms in the environment of _day01.wattle_:
 
 ````
 $ echo '{"id":1,"op":"eval","path":"/aoc/day01.wattle","code":"(def x 2) (* x 3)"}' | wattle serve
-{"id":1,"tag":"ret","line":1,"text":"2","col":1}
-{"id":1,"tag":"ret","line":1,"text":"6","col":11}
+{"id":1,"tag":"ret","line":1,"text":"2","col":1,"key":1}
+{"id":1,"tag":"ret","line":1,"text":"6","col":11,"key":2}
 {"tag":"done","id":1}
 ````
 

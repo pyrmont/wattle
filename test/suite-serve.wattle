@@ -227,6 +227,65 @@
                    ["doc requires sym"])
             "doc without sym is an err")
 
+    ; Keys. Each form has a key, which a re-evaluation and a warning repeat.
+    (def key-path (string dir "/keys.wattle"))
+    (def keyed (request conn {:id 40 :op "eval" :path key-path
+                              :code "(def p 1)\n(def q (+ p 1))\n(+ q 1)"}))
+    (def keyed-rets (tagged "ret" keyed))
+    (def [p-key q-key e-key] (vmap #(get $ "key") keyed-rets))
+    (assert (and (every? (map int? [p-key q-key e-key])) (= 3 (length (distinct [p-key q-key e-key]))))
+            "each form has its own integer key")
+    (def p-redef (request conn {:id 41 :op "eval" :path key-path :code "(def p 2)"}))
+    (def [p-ret q-ret] (tagged "ret" p-redef))
+    (assert (and (get q-ret "reeval") (= q-key (get q-ret "key")))
+            "a form evaluated again has its key")
+    (assert (= e-key (get (first (tagged "warn" p-redef)) "key"))
+            "a warning has the key of the form")
+    (assert (not= p-key (get p-ret "key"))
+            "a form sent without a key has a new key")
+
+    ; A key names the form that an eval replaces. The expression moves from
+    ; line 3 to line 5 and is sent again with its key.
+    (def moved (request conn {:id 42 :op "eval" :path key-path :line 5 :key e-key
+                              :code "(* q 10)"}))
+    (assert (= e-key (get (first (tagged "ret" moved)) "key"))
+            "a form sent with a key has that key")
+    (def after-move (request conn {:id 43 :op "eval" :path key-path :code "(def p 3)"}))
+    (assert (deep= (vmap #(get $ "key") (tagged "warn" after-move)) [e-key])
+            "the form it replaces receives no warning")
+
+    ; A form sent with the key of a definition that now defines another name.
+    (def renamed (request conn {:id 44 :op "eval" :path key-path :key q-key
+                                :code "(def r (+ p 1))"}))
+    (assert (= q-key (get (first (tagged "ret" renamed)) "key"))
+            "a renamed definition has the key it was sent with")
+    (def after-rename (request conn {:id 45 :op "eval" :path key-path :code "(def p 4)"}))
+    (assert (deep= (texts "ret" after-rename) ["4" "5"])
+            "a binding that only the replaced form defined is not evaluated again")
+
+    ; An expression is replaced by position only in a request without a key
+    ; field. Each definition of p is sent from the line where an expression
+    ; was sent.
+    (def null-key (request conn {:id 48 :op "eval" :path key-path :line 20 :key json/null
+                                 :code "(+ p 100)"}))
+    (def null-key-redef (request conn {:id 49 :op "eval" :path key-path :line 20 :key json/null
+                                       :code "(def p 6)"}))
+    (assert (deep= (vmap #(get $ "key") (tagged "warn" null-key-redef))
+                   [(get (first (tagged "ret" null-key)) "key")])
+            "with a key field, a form at an expression's position does not replace it")
+    (request conn {:id 50 :op "eval" :path key-path :line 30 :code "(+ p 200)"})
+    (def no-key-redef (request conn {:id 51 :op "eval" :path key-path :line 30 :code "(def p 7)"}))
+    (assert (deep= (vmap #(get $ "line") (tagged "warn" no-key-redef)) [20])
+            "without a key field, a form at an expression's position replaces it")
+
+    ; A key that was not assigned.
+    (def unassigned (request conn {:id 46 :op "eval" :path key-path :key 100000 :code "1"}))
+    (assert (not= 100000 (get (first (tagged "ret" unassigned)) "key"))
+            "a key that was not assigned is ignored")
+    (assert (nil? (get (first (tagged "err" (request conn {:id 47 :op "eval" :code "(+ 1"})))
+                       "key"))
+            "a parse error has no key")
+
     ; Requests that are not valid.
     (send conn "not an object")
     (assert (= "err" (get (read-message conn) "tag")) "a request that is not an object is an err")

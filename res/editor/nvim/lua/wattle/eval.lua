@@ -24,6 +24,15 @@ local state = { proc = nil, last_id = 0, pending = {}, partial = "" }
 -- The kind of each extmark, by buffer and extmark id: "ret", "err" or "warn".
 local kinds = {}
 
+-- The server gives each evaluated form a key. An extmark in form_ns marks
+-- the start of each form with a key, so that a reply about the form is shown
+-- where the form is now rather than at the line it had when it was sent.
+-- forms maps a key to its buffer and extmark id, and form_keys maps a buffer
+-- and extmark id to the key.
+local form_ns = vim.api.nvim_create_namespace("wattle_forms")
+local forms = {}
+local form_keys = {}
+
 -- The node types that hold other forms, and the prefixes that wrap a form.
 local collections = {
   call = true, vector = true, map = true, set = true,
@@ -301,6 +310,58 @@ local function show(buf, line, kind, text, hl)
   kinds[buf][id] = kind
 end
 
+-- Returns the 1-based line where the form of msg, a reply, starts in buf, or
+-- nil if the form's line was deleted. A key seen for the first time is
+-- marked at the reply's position, which is where the form was sent from.
+local function locate(buf, msg)
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then return nil end
+  if msg.key == nil then return msg.line end
+  local form = forms[msg.key]
+  if form and form.buf == buf then
+    local pos = vim.api.nvim_buf_get_extmark_by_id(buf, form_ns, form.id, { details = true })
+    if pos[1] == nil or (pos[3] and pos[3].invalid) then return nil end
+    return pos[1] + 1
+  end
+  if not msg.line then return nil end
+  local row = msg.line - 1
+  if row < 0 or row >= vim.api.nvim_buf_line_count(buf) then return nil end
+  local text = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+  local col = math.min(math.max((msg.col or 1) - 1, 0), #text)
+  local id = vim.api.nvim_buf_set_extmark(buf, form_ns, row, col, { invalidate = true })
+  forms[msg.key] = { buf = buf, id = id }
+  form_keys[buf] = form_keys[buf] or {}
+  form_keys[buf][id] = msg.key
+  return msg.line
+end
+
+-- Returns the key of the form that starts at row and col, both 0-based, in
+-- buf, or nil if there is none. The most recent mark there gives the key.
+local function form_key(buf, row, col)
+  local marks = vim.api.nvim_buf_get_extmarks(buf, form_ns, { row, col }, { row, col },
+    { details = true })
+  local key, latest = nil, -1
+  for _, mark in ipairs(marks) do
+    local k = form_keys[buf] and form_keys[buf][mark[1]]
+    if k ~= nil and not mark[4].invalid and mark[1] > latest then
+      key, latest = k, mark[1]
+    end
+  end
+  return key
+end
+
+-- Removes the keys of the forms in buf, or in every buffer if buf is nil.
+local function forget_forms(buf)
+  for key, form in pairs(forms) do
+    if buf == nil or form.buf == buf then
+      if vim.api.nvim_buf_is_valid(form.buf) then
+        vim.api.nvim_buf_del_extmark(form.buf, form_ns, form.id)
+      end
+      forms[key] = nil
+    end
+  end
+  if buf == nil then form_keys = {} else form_keys[buf] = nil end
+end
+
 local function find_buffer(path)
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_name(buf) == path then
@@ -357,15 +418,21 @@ local function on_reply(msg)
   if msg.tag == "out" then
     log(msg.stream == "err" and "stderr" or "stdout", output_lines(msg.text))
   elseif msg.tag == "ret" then
-    -- A form evaluated again replaces the results on its line.
-    if msg.reeval then clear(req.buf, msg.line - 1, msg.line - 1) end
+    local line = locate(req.buf, msg)
+    msg.line = line or msg.line
     local text = msg.text .. (msg.truncated and " ..." or "")
-    show(req.buf, msg.line, "ret", "=> " .. first_line(text), "WattleResult")
+    if line then
+      -- A form evaluated again replaces the results on its line.
+      if msg.reeval then clear(req.buf, line - 1, line - 1) end
+      show(req.buf, line, "ret", "=> " .. first_line(text), "WattleResult")
+    end
     local pos = where(req, msg)
     log("result", text .. (pos and (" ; " .. pos) or ""))
   elseif msg.tag == "err" then
-    if msg.line then
-      show(req.buf, msg.line, "err", "!! " .. first_line(msg.text), "WattleError")
+    local line = locate(req.buf, msg)
+    msg.line = line or msg.line
+    if line then
+      show(req.buf, line, "err", "!! " .. first_line(msg.text), "WattleError")
     end
     local lines = positioned(req, msg, msg.text)
     for _, frame in ipairs(msg.stack or {}) do
@@ -376,9 +443,11 @@ local function on_reply(msg)
   elseif msg.tag == "warn" then
     local buf = req.buf
     if msg.path then buf = find_buffer(msg.path) end
-    if buf and msg.line then
-      clear(buf, msg.line - 1, msg.line - 1, "warn")
-      show(buf, msg.line, "warn", "?? " .. first_line(msg.text), "WattleWarn")
+    local line = locate(buf, msg)
+    msg.line = line or msg.line
+    if line then
+      clear(buf, line - 1, line - 1, "warn")
+      show(buf, line, "warn", "?? " .. first_line(msg.text), "WattleWarn")
     end
     log("warn", positioned(req, msg, msg.text))
   elseif msg.tag == "done" then
@@ -427,6 +496,7 @@ local function start()
       -- A server that stop ended was logged when it was stopped.
       if state.proc == proc then
         state.proc = nil
+        forget_forms()
         log("server", "exited with status " .. result.code)
         hud_update()
       end
@@ -474,6 +544,7 @@ local function stop()
     local proc = state.proc
     state.proc = nil
     proc:kill(15)
+    forget_forms()
     log("server", "stopped")
   end
 end
@@ -506,8 +577,8 @@ local function buffer_path(buf)
 end
 
 -- Sends a request with op for code in buf, starting at line and col, both
--- 1-based.
-local function send(op, buf, code, line, col)
+-- 1-based. key, if it is non-nil, is the key of the form that code replaces.
+local function send(op, buf, code, line, col, key)
   local proc = start()
   if not proc then return end
   state.last_id = state.last_id + 1
@@ -532,6 +603,10 @@ local function send(op, buf, code, line, col)
   local win = vim.api.nvim_get_current_win()
   hud.from = { win = win, pos = vim.api.nvim_win_get_cursor(win) }
   local req = { id = id, op = op, path = path, code = code, line = line, col = col }
+  -- The key field, even null, tells the server that forms are located by key.
+  if op == "eval" then
+    if key == nil then req.key = vim.NIL else req.key = key end
+  end
   if vim.g.wattle_limit ~= nil then req.limit = vim.g.wattle_limit end
   proc:write(vim.json.encode(req) .. "\n")
 end
@@ -580,7 +655,8 @@ local function eval_node(buf, node)
   end
   local srow, scol, erow = node:range()
   clear(buf, srow, erow)
-  send("eval", buf, vim.treesitter.get_node_text(node, buf), srow + 1, scol + 1)
+  send("eval", buf, vim.treesitter.get_node_text(node, buf), srow + 1, scol + 1,
+    form_key(buf, srow, scol))
 end
 
 function M.eval_root()
@@ -620,6 +696,8 @@ function M.load()
   local buf = vim.api.nvim_get_current_buf()
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   clear(buf, 0, -1)
+  -- A load replaces the file's environment, and with it the forms' keys.
+  forget_forms(buf)
   send("load", buf, table.concat(lines, "\n"), 1, 1)
 end
 
