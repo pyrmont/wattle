@@ -27,3 +27,8 @@ vim.schedule(function()
     pcall(vim.keymap.del, "i", '"', { buffer = buf })
   end
 end)
+
+-- The mappings for evaluating code with `wattle serve`.
+if not vim.g.wattle_no_mappings then
+  require("wattle.eval").attach(buf)
+end

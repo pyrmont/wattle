@@ -1,13 +1,17 @@
 # Neovim
 
-Support for reading and writing `.wattle` source in Neovim. The directory is a
-Neovim runtime path. Highlighting comes from the grammar in
+Support for reading, writing and evaluating `.wattle` source in Neovim. The
+directory is a Neovim runtime path. Highlighting comes from the grammar in
 `../tree-sitter/`. `zig build` does not build either.
 
 | path        | contents                                                          |
 | ----------- | ----------------------------------------------------------------- |
 | `ftdetect/` | the `wattle` filetype for `*.wattle`                              |
-| `ftplugin/` | comment string, Lisp indenting, `"` unpairing, Tree-sitter start  |
+| `ftplugin/` | comment string, Lisp indenting, `"` unpairing, Tree-sitter start, |
+|             | evaluation mappings                                               |
+| `lua/`      | `wattle.eval`, the client for `wattle serve`, and `wattle`, which |
+|             | stops it when a plug-in manager reloads the directory             |
+| `plugin/`   | the `:Wattle` evaluation commands                                 |
 | `syntax/`   | string and comment groups for vim-sexp                            |
 
 ## Install with lazy.nvim
@@ -60,3 +64,69 @@ vim.g["sexp_filetype_macro_characters"] = {
 delimiter. `syntax/wattle.vim` exists because vim-sexp reads the syntax group
 under the cursor to tell a string or a comment from code. Whether vim-sexp
 treats `,` as whitespace has not been checked.
+
+## Evaluating code
+
+`wattle.eval` sends code to `wattle serve`. It shows what the code printed and
+returned in a floating window at the top right, and each result at the end of
+the line where its form starts. `wattle-serve(1)` describes the server. The
+server is started on the first evaluation, from Neovim's working directory,
+and one server is shared by every buffer. Each file has its own environment,
+and a buffer with no name uses a shared scratch environment.
+
+Finding the form at the cursor needs the Tree-sitter parser above.
+
+| mapping           | action                                          |
+| ----------------- | ----------------------------------------------- |
+| `<localleader>er` | evaluate the top-level form at the cursor       |
+| `<localleader>ee` | evaluate the innermost collection at the cursor |
+| `<localleader>e`  | evaluate the selection, in Visual mode          |
+| `<localleader>eb` | load the buffer in a new environment            |
+| `<localleader>ei` | interrupt the running evaluation                |
+| `<localleader>el` | open the log                                    |
+| `<localleader>ec` | clear the results shown in the buffer           |
+
+The commands are `:WattleEval` (the whole buffer, or a range of lines),
+`:WattleLoad`, `:WattleInterrupt`, `:WattleLog`, `:WattleClear` and
+`:WattleRestart`.
+
+In the buffer, a result is shown as `=> value`, an error as `!! message` and
+a warning as `?? message`. A warning says that a result shown may be out of
+date, or repeats a compile warning.
+
+The log, `wattle://log`, holds everything the code printed, every result in
+full, and the stack of each error. It is divided into sections, each under a
+header such as `── stdout ──`: `server`, `input`, `load`, `result`, `stdout`,
+`stderr`, `warn` and `error`. Each evaluation starts with an `input` section
+that gives the file and the line, `── input (day03.wattle:12) ──`, and the
+code. A `load` starts with `── load (day03.wattle) ──`. A line of output that
+ended in a newline is marked `↵`. Input and results are highlighted as
+Wattle. When the server starts, the `server` section records its version,
+the program, the working directory and the process id, and it records when
+the server stops or exits.
+
+The floating window shows the log from the latest evaluation's first
+header, and closes when the cursor moves. It is not shown while the log is
+open in a window of the current tab page.
+
+| group          | default link      | used for                           |
+| -------------- | ----------------- | ---------------------------------- |
+| `WattleHeader` | `Comment`         | a section's header                 |
+| `WattleServer` | `Title`           | the `server` section               |
+| `WattleOut`    | `String`          | the `stdout` section               |
+| `WattleErr`    | `WarningMsg`      | the `stderr` section               |
+| `WattleWarn`   | `DiagnosticWarn`  | the `warn` section, and `??` text  |
+| `WattleError`  | `DiagnosticError` | the `error` section, and `!!` text |
+| `WattleResult` | `Comment`         | a result at the end of a line      |
+
+On Windows, interrupting restarts the server, which loses every environment.
+
+| variable                   | effect                                             |
+| -------------------------- | -------------------------------------------------- |
+| `vim.g.wattle_command`     | the `wattle` program to run; `"wattle"` by default |
+| `vim.g.wattle_limit`       | the longest result, in characters; 4096 by default |
+| `vim.g.wattle_no_mappings` | if true, the ftplugin sets no mappings             |
+| `vim.g.wattle_hud`         | if false, no floating window is shown              |
+| `vim.g.wattle_hud_height`  | the floating window's most rows; 15 by default     |
+| `vim.g.wattle_hud_border`  | its border; `winborder`, else `"rounded"`          |
+| `vim.g.wattle_inline`      | if false, no result is shown at the end of a line  |
