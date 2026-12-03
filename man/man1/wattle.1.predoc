@@ -27,7 +27,7 @@ Wattle reimplements the virtual machine, compiler and core library from the
 Janet programming language in Zig with a syntax inspired by Clojure. See
 `wattle(7)` for more details on the language itself.
 
-**wattle** has seven subcommands:
+**wattle** has eight subcommands:
 
 - ***apps*** - manages installed applications
 - ***build*** - builds project artifacts
@@ -35,6 +35,7 @@ Janet programming language in Zig with a syntax inspired by Clojure. See
 - ***deps*** - manages the dependencies of a project
 - ***gum*** - copies Gum modules into a project
 - ***run*** - runs a script, evaluates code or starts a REPL
+- ***serve*** - evaluates code sent by an editor
 - ***test*** - runs the tests of a project
 
 A user can run ``wattle help <subcommand>`` for more information about a
@@ -98,6 +99,9 @@ SUBCOMMANDS
 - `wattle-run(1)`:
   Runs a script, evaluates code or starts a REPL.
 
+- `wattle-serve(1)`:
+  Evaluates code sent by an editor.
+
 - `wattle-test(1)`:
   Runs the tests of a project.
 
@@ -156,7 +160,8 @@ SEE ALSO
 ========
 
 `wattle-apps(1)`, `wattle-build(1)`, `wattle-check(1)`, `wattle-deps(1)`,
-`wattle-gum(1)`, `wattle-run(1)`, `wattle-test(1)`, `wattle(7)`
+`wattle-gum(1)`, `wattle-run(1)`, `wattle-serve(1)`, `wattle-test(1)`,
+`wattle(7)`
 
 HISTORY
 =======

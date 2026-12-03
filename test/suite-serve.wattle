@@ -1,0 +1,235 @@
+; Tests `wattle serve`, which runs as a subprocess. Each case writes JSON
+; requests to its standard input and reads the replies from its standard
+; output, up to the `done` reply for the request.
+
+(import ./helper :prefix "" :exit true)
+(start-suite)
+
+(compwhen (dyn 'os/spawn)
+
+  (def wattle (dyn :executable))
+  (def run (filter next (string/split " " (os/getenv "SUBRUN" ""))))
+
+  (defn serve-start []
+    !{:proc (os/spawn [|run wattle "serve"] :p {:in :pipe :out :pipe})
+      :buf !""
+      :pos 0})
+
+  (defn serve-stop
+    "Closes the standard input of the server and returns its exit status."
+    [conn]
+    (:close ((conn :proc) :in))
+    (os/proc-wait (conn :proc)))
+
+  (defn read-message [conn]
+    (var line nil)
+    (while (nil? line)
+      (if-let [i (string/find "\n" (conn :buf) (conn :pos))]
+        (do
+          (set line (string/slice (conn :buf) (conn :pos) i))
+          (put! conn :pos (+ i 1)))
+        (unless (ev/read ((conn :proc) :out) 4096 (conn :buf))
+          (error "serve closed its output"))))
+    (json/decode line :n))
+
+  (defn send [conn req]
+    (ev/write ((conn :proc) :in) (string (json/encode req :ns) "\n")))
+
+  (defn read-until-done [conn]
+    (def msgs ![])
+    (forever
+      (def msg (read-message conn))
+      (array/push! msgs msg)
+      (when (= "done" (get msg "tag")) (break)))
+    msgs)
+
+  (defn request [conn req]
+    (send conn req)
+    (read-until-done conn))
+
+  (defn vmap [f xs] (freeze (map f xs)))
+  (defn tagged [tag msgs] (freeze (filter #(= tag (get $ "tag")) msgs)))
+  (defn texts [tag msgs] (vmap #(get $ "text") (tagged tag msgs)))
+
+  (def dir (string (os/cwd) "/" (randdir)))
+  (os/mkdir dir)
+  (def main-path (string dir "/main.wattle"))
+  (def lib-path (string dir "/lib.wattle"))
+  ; An import finds a module by its file, and then uses the environment in
+  ; module/cache for that file's path. The file's own contents differ from
+  ; what the cases evaluate, so a case can tell which was used.
+  (spit main-path "(def unused 0)\n")
+  (spit lib-path "(def base 1)\n")
+
+  (defer (rmrf dir)
+
+    (def conn (serve-start))
+
+    ; The result of each form, its position, and the request's id.
+    (def basic (request conn {:id 7 :op "eval" :path main-path :line 5 :col 3
+                              :code "(+ 1 2)\n(+ 3 4)"}))
+    (assert (deep= (vmap #(get $ "tag") basic) ["ret" "ret" "done"])
+            "eval replies with a ret for each form and then done")
+    (assert (every? (map #(= 7 (get $ "id")) basic)) "each reply has the request id")
+    (assert (deep= (texts "ret" basic) ["3" "7"]) "ret has the printed value")
+    (def [first-ret second-ret] (tagged "ret" basic))
+    (assert (and (= 5 (get first-ret "line")) (= 3 (get first-ret "col")))
+            "the first form is at the position the request gives")
+    (assert (and (= 6 (get second-ret "line")) (= 1 (get second-ret "col")))
+            "a later form is at its position in the code")
+
+    ; A redefinition re-evaluates the forms whose values depend on it.
+    (request conn {:id 1 :op "eval" :path main-path :line 1 :col 1
+                   :code (string "(defn f [x] (+ x 1))\n"
+                                 "(defn g [x] (* 2 (f x)))\n"
+                                 "(def total (g 10))\n"
+                                 "(def table-of {:op f})")})
+    (def redef (request conn {:id 2 :op "eval" :path main-path :line 1 :col 1
+                              :code "(defn f [x] (+ x 100))"}))
+    (def reevals (filter #(get $ "reeval") (tagged "ret" redef)))
+    (assert (deep= (vmap #(get $ "line") reevals) [3 4])
+            "the forms that use f outside a function are evaluated again")
+    (assert (= "220" (get (first reevals) "text"))
+            "a value computed from a function that calls f is recomputed")
+    (assert (deep= (texts "ret" (request conn {:id 3 :op "eval" :path main-path
+                                                :code "[(g 1) ((table-of :op) 1)]"}))
+                   ["[202 101]"])
+            "g calls the new f and the re-evaluated map holds it")
+
+    ; "reeval":false turns re-evaluation off.
+    (def no-reeval (request conn {:id 4 :op "eval" :path main-path :reeval false
+                                  :code "(defn f [x] (+ x 1000))"}))
+    (assert (= 1 (length (tagged "ret" no-reeval))) "reeval false evaluates the form alone")
+    (assert (deep= (vmap #(get $ "line") (tagged "warn" no-reeval)) [3 4])
+            "and warns at each form that is not evaluated again")
+    (assert (deep= (texts "ret" (request conn {:id 5 :op "eval" :path main-path :code "total"}))
+                   ["220"])
+            "and leaves a dependent value as it was")
+
+    ; A chain is re-evaluated in dependency order.
+    (request conn {:id 6 :op "eval" :path main-path
+                   :code "(def a 1)\n(def b (+ a 1))\n(def c (+ b 1))"})
+    (def chain (request conn {:id 7 :op "eval" :path main-path :code "(def a 10)"}))
+    (assert (deep= (texts "ret" chain) ["10" "11" "12"])
+            "a redefinition re-evaluates a chain of values in order")
+
+    ; A redefined macro re-evaluates the functions that use it.
+    (request conn {:id 8 :op "eval" :path main-path
+                   :code (string "(defmacro twice [x] `(* 2 ~x))\n"
+                                 "(defn calc [] (twice 5))\n"
+                                 "(def answer (calc))")})
+    (def macro-redef (request conn {:id 9 :op "eval" :path main-path
+                                    :code "(defmacro twice [x] `(* 3 ~x))"}))
+    (assert (deep= (texts "ret" macro-redef) ["<function twice>" "<function calc>" "15"])
+            "a function using a redefined macro is evaluated again before its users")
+
+    ; An expression is not evaluated again, and a warning is sent for it.
+    (request conn {:id 28 :op "eval" :path main-path :line 30 :code "(def k 1)\n(+ k 1)"})
+    (def expr-redef (request conn {:id 29 :op "eval" :path main-path :line 30 :code "(def k 2)"}))
+    (assert (deep= (texts "ret" expr-redef) ["2"]) "an expression is not evaluated again")
+    (def [expr-warn] (tagged "warn" expr-redef))
+    (assert (and (= 31 (get expr-warn "line")) (= 1 (get expr-warn "col"))
+                 (nil? (get expr-warn "path")))
+            "a warning has the expression's position and no path in the same file")
+    (assert (= "k was redefined and this form was not evaluated again" (get expr-warn "text"))
+            "the warning names the redefined binding")
+
+    ; A compile warning.
+    (def linted (request conn {:id 30 :op "eval" :path main-path :line 40
+                               :code "(let [when 1] when)"}))
+    (assert (deep= (vmap #(get $ "tag") linted) ["warn" "ret" "done"])
+            "a compile warning is sent as warn before the result")
+    (assert (deep= (texts "warn" linted)
+                   ["compile warning: binding when is shadowing a macro"])
+            "with the text of the lint")
+
+    ; Output.
+    (def printed (request conn {:id 10 :op "eval" :code "(print \"a\") (eprint \"b\") 1"}))
+    (assert (deep= (vmap (fn [m] [(get m "stream") (get m "text")]) (tagged "out" printed))
+                   [["out" "a\n"] ["err" "b\n"]])
+            "output is sent as out with the stream it was written to")
+
+    ; Errors.
+    (def raised (first (tagged "err" (request conn {:id 11 :op "eval" :code "(error \"boom\")"}))))
+    (assert (= "boom" (get raised "text")) "a raised error is reported as err")
+    (assert (indexed? (get raised "stack")) "with the stack")
+    (assert (deep= (texts "err" (request conn {:id 12 :op "eval" :code "(no-such-binding)"}))
+                   ["compile error: unknown symbol no-such-binding"])
+            "a compile error is reported as err")
+    (def parse-error (request conn {:id 13 :op "eval" :code "(+ 1 2) (+ 1"}))
+    (assert (and (deep= (texts "ret" parse-error) ["3"])
+                 (string/has-prefix? "parse error: " (first (texts "err" parse-error))))
+            "a parse error is reported after the forms before it")
+
+    ; Truncation.
+    (def long (first (tagged "ret" (request conn {:id 14 :op "eval" :code "(range 100)" :limit 10}))))
+    (assert (and (= 10 (length (get long "text"))) (get long "truncated"))
+            "a result longer than the limit is truncated")
+    (def full (first (tagged "ret" (request conn {:id 15 :op "eval" :code "_" :limit json/null}))))
+    (assert (and (string/has-suffix? "98 99]" (get full "text")) (nil? (get full "truncated")))
+            "_ is the last value and a null limit returns all of it")
+
+    ; Sessions.
+    (assert (deep= (texts "err" (request conn {:id 16 :op "eval" :code "total"}))
+                   ["compile error: unknown symbol total"])
+            "a request without a path does not see a file's bindings")
+    (request conn {:id 17 :op "load" :path main-path :code "(def z 1)"})
+    (assert (deep= (texts "err" (request conn {:id 18 :op "eval" :path main-path :code "total"}))
+                   ["compile error: unknown symbol total"])
+            "load replaces the file's environment")
+
+    ; A file's environment is its entry in module/cache.
+    (request conn {:id 19 :op "eval" :path lib-path :code "(def base 3)"})
+    (request conn {:id 20 :op "eval" :path main-path
+                   :code "(import ./lib)\n(defn get-base [] lib/base)"})
+    (assert (deep= (texts "ret" (request conn {:id 21 :op "eval" :path main-path :code "(get-base)"}))
+                   ["3"])
+            "an import of a served file uses its environment")
+    (request conn {:id 22 :op "eval" :path lib-path :code "(def base 4)"})
+    (assert (deep= (texts "ret" (request conn {:id 23 :op "eval" :path main-path :code "(get-base)"}))
+                   ["4"])
+            "a redefinition in the imported file is seen through the import")
+
+    ; A form in another file that depends on a redefined binding. The
+    ; expression (get-base) at line 1 calls a function that uses lib/base,
+    ; and doubled at line 50 uses it directly.
+    (request conn {:id 31 :op "eval" :path main-path :line 50
+                   :code "(def doubled (* 2 lib/base))"})
+    (def cross (request conn {:id 32 :op "eval" :path lib-path :code "(def base 5)"}))
+    (assert (deep= (vmap (fn [m] [(get m "path") (get m "line")]) (tagged "warn" cross))
+                   [[main-path 1] [main-path 50]])
+            "each form in another file that depends on the binding receives a warning with its path")
+    (assert (= (string "lib/base was redefined in " lib-path
+                       " and this form was not evaluated again")
+               (get (first (tagged "warn" cross)) "text"))
+            "the warning names the binding as the other file imports it")
+
+    ; A file loaded again.
+    (def reloaded (request conn {:id 33 :op "load" :path lib-path :code "(def base 6)"}))
+    (def [reload-warn] (tagged "warn" reloaded))
+    (assert (and (= main-path (get reload-warn "path")) (nil? (get reload-warn "line")))
+            "a file that imported a reloaded file receives one warning without a position")
+
+    ; Requests that are not valid.
+    (send conn "not an object")
+    (assert (= "err" (get (read-message conn) "tag")) "a request that is not an object is an err")
+    (assert (deep= (vmap #(get $ "tag") (request conn {:id 24 :op "nope"})) ["err" "done"])
+            "an unknown op is an err followed by done")
+
+    ; An interrupt stops the evaluation and leaves the environment.
+    (compwhen (dyn 'os/sigaction)
+      (unless (= :windows (os/which))
+        (request conn {:id 25 :op "eval" :path main-path :code "(def kept 5)"})
+        (send conn {:id 26 :op "eval" :path main-path :code "(do (print \"started\") (while true))"})
+        (assert (= "started\n" (get (read-message conn) "text")) "the evaluation starts")
+        (os/proc-kill (conn :proc) false :int)
+        (def interrupted (read-until-done conn))
+        (assert (deep= (texts "err" interrupted) ["interrupted"])
+                "a SIGINT is reported as interrupted")
+        (assert (deep= (texts "ret" (request conn {:id 27 :op "eval" :path main-path :code "kept"}))
+                       ["5"])
+                "the environment survives the interrupt")))
+
+    (assert (= 0 (serve-stop conn)) "serve exits with status 0 when its input closes")))
+
+(end-suite)

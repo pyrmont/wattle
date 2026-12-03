@@ -30,6 +30,7 @@ _wattle() {
             d|deps) sub=deps; sub_at=$i ;;
             h|help) sub=help; sub_at=$i ;;
             r|run) sub=run; sub_at=$i ;;
+            s|serve) sub=serve; sub_at=$i ;;
             t|test) sub=test; sub_at=$i ;;
             *) sub="run"; sub_at=$((i - 1)) ;;
         esac
@@ -61,7 +62,7 @@ _wattle() {
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "$root_flags $run_flags" -- "$cur"))
             else
-                COMPREPLY=($(compgen -W "apps build check deps help run test" -- "$cur"))
+                COMPREPLY=($(compgen -W "apps build check deps help run serve test" -- "$cur"))
                 _filedir wattle
             fi
             ;;
@@ -132,6 +133,11 @@ _wattle() {
                 _filedir wattle
             fi
             ;;
+        serve)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+            fi
+            ;;
         test)
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "$test_flags" -- "$cur"))
@@ -139,7 +145,7 @@ _wattle() {
             ;;
         help)
             case "$((cword - sub_at)):${words[sub_at + 1]}" in
-                1:*) COMPREPLY=($(compgen -W "apps build check deps run test" -- "$cur")) ;;
+                1:*) COMPREPLY=($(compgen -W "apps build check deps run serve test" -- "$cur")) ;;
                 2:b|2:build) COMPREPLY=($(compgen -W "exe img lib web" -- "$cur")) ;;
                 2:a|2:apps) COMPREPLY=($(compgen -W "install upgrade remove list" -- "$cur")) ;;
                 2:d|2:deps) COMPREPLY=($(compgen -W "vendor" -- "$cur")) ;;

@@ -3,7 +3,7 @@
 # Disable file completion by default; re-enable where a file is expected
 complete -c wattle -f
 
-set -l subcommands apps a build b check c deps d help h run r test t
+set -l subcommands apps a build b check c deps d help h run r serve s test t
 set -l apps_verbs install upgrade remove list
 set -l deps_verbs vendor
 
@@ -24,6 +24,7 @@ complete -c wattle -n __fish_use_subcommand -a build -d 'Build an artifact from 
 complete -c wattle -n __fish_use_subcommand -a check -d 'Compile a script without running it'
 complete -c wattle -n __fish_use_subcommand -a deps -d 'Manage the dependencies of a project'
 complete -c wattle -n __fish_use_subcommand -a run -d 'Run a script, evaluate code or start the REPL'
+complete -c wattle -n __fish_use_subcommand -a serve -d 'Evaluate code sent by an editor'
 complete -c wattle -n __fish_use_subcommand -a test -d 'Run the tests in ./test'
 complete -c wattle -n __fish_use_subcommand -a help -d 'Describe a subcommand'
 
@@ -70,6 +71,9 @@ complete -c wattle -n $at_run -s q -l quiet -d 'Hide the logo in the REPL'
 complete -c wattle -n '__fish_seen_subcommand_from run r' -s h -l help -d 'Show usage and exit'
 complete -c wattle -n $at_run -F
 
+# serve
+complete -c wattle -n '__fish_seen_subcommand_from serve s' -s h -l help -d 'Show usage and exit'
+
 # test
 complete -c wattle -n '__fish_seen_subcommand_from test t' -s e -l lint-error -x -d 'Set the lint error level' -a 'none relaxed normal strict all'
 complete -c wattle -n '__fish_seen_subcommand_from test t' -s w -l lint-warn -x -d 'Set the lint warning level' -a 'none relaxed normal strict all'
@@ -82,7 +86,7 @@ complete -c wattle -n '__fish_seen_subcommand_from test t' -s T -l no-test -x -d
 complete -c wattle -n '__fish_seen_subcommand_from test t' -s h -l help -d 'Show usage and exit'
 
 # help
-complete -c wattle -n '__fish_seen_subcommand_from help h; and not __fish_seen_subcommand_from apps a build b check c deps d run r test t' -a 'apps build check deps run test'
+complete -c wattle -n '__fish_seen_subcommand_from help h; and not __fish_seen_subcommand_from apps a build b check c deps d run r serve s test t' -a 'apps build check deps run serve test'
 complete -c wattle -n '__fish_seen_subcommand_from help h; and __fish_seen_subcommand_from build b' -a 'exe img lib web'
 complete -c wattle -n '__fish_seen_subcommand_from help h; and __fish_seen_subcommand_from apps a' -a "$apps_verbs"
 complete -c wattle -n '__fish_seen_subcommand_from help h; and __fish_seen_subcommand_from deps d' -a "$deps_verbs"

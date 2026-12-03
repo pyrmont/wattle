@@ -6819,6 +6819,11 @@
                  :help "Install an application again from its recorded source."
                  :rules [:name {:proxy "name"
                                 :help "The name of the installed application. The default is every installed application."}]}]})
+  (def serve-config
+    {:validate? validate?
+     :short "s"
+     :help "Evaluate code sent by an editor and reply in JSON."
+     :rules []})
   (def deps-config
     {:validate? validate?
      :short "d"
@@ -6849,13 +6854,14 @@
     "deps" deps-config
     "gum" gum-config
     "run" run-config
+    "serve" serve-config
     "test" test-config]})
 
 ; The rules are fixed, so they are checked here, while the image is generated,
 ; and not on every start. A parse validates the subcommand it enters, so each
 ; subcommand is entered once.
 (def- cli-validating-config (cli-config true))
-(each argv [[] ["check"] ["gum"] ["test"] ["build" "img" "source"] ["build" "exe"] ["build" "lib"] ["build" "web"]
+(each argv [[] ["check"] ["gum"] ["serve"] ["test"] ["build" "img" "source"] ["build" "exe"] ["build" "lib"] ["build" "web"]
             ["apps" "install"] ["apps" "install" "source" "ref"]
             ["apps" "upgrade"] ["apps" "upgrade" "name"] ["apps" "remove" "name"]
             ["apps" "list"] ["deps" "vendor"]]
@@ -7502,6 +7508,396 @@
             (print (if same? "unchanged " "copied ") to)))))
     (cli-fail "gum is not supported with reduced os")))
 
+; The serve mode reads one JSON request per line from stdin and writes JSON
+; replies to stdout. Each file has a session: its environment, which is also
+; its entry in module/cache, and the forms evaluated in it that define a
+; binding. A form that redefines a binding causes the forms whose values depend
+; on it to be evaluated again, in dependency order.
+
+(def- serve-default-limit 4096)
+
+(defn- serve-send
+  "Writes msg, a table, to stdout as one line of JSON."
+  [msg]
+  (file/write stdout (json/encode msg :ns) "\n")
+  (file/flush stdout))
+
+(defn- serve-make-env
+  "Returns a new environment that compiles top-level definitions with ^*redef* set."
+  []
+  (def env (make-env))
+  (put! env *redef* true)
+  env)
+
+(defn- serve-session
+  """
+  Returns the session for path from sessions, creating it if there is none.
+  A session for a path uses that path's entry in ^module/cache as its
+  environment, or puts a new one there. A nil path names the scratch session.
+  If fresh is true, the session is replaced by one with a new environment.
+  """
+  [sessions path fresh]
+  (def key (or path :scratch))
+  (def cache (dyn *module-cache* module/cache))
+  (if-let [session (and (not fresh) (get sessions key))]
+    session
+    (do
+      (def env (or (if (and path (not fresh)) (get cache path)) (serve-make-env)))
+      (put! env *redef* true)
+      (when path
+        (put! env *current-file* path)
+        (put! env :source path)
+        (put! cache path env))
+      (def session !{:env env
+                     :where (or path :scratch)
+                     :history ![]
+                     :definers !{}
+                     :exprs !{}
+                     :modpath (if path (cli-project-modpath (cli-dir-of path)))})
+      (put! sessions key session)
+      session)))
+
+(defn- serve-stack
+  "Returns the frames of fiber f as tables for a JSON reply."
+  [f]
+  (map (fn [frame]
+         (def entry !{:name (get frame :name "<anonymous>")})
+         (when-let [source (get frame :source)] (put! entry :path source))
+         (when-let [line (get frame :source-line)] (put! entry :line line))
+         (when-let [col (get frame :source-column)] (put! entry :col col))
+         entry)
+       (debug/stack f)))
+
+(defn- serve-text
+  "Returns the text of an error value x."
+  [x]
+  (if (bytes? x) (string x) (string/format "%q" x)))
+
+(defn- serve-warn
+  """
+  Sends a warn reply to request id with text. If record is non-nil, the reply
+  has its position, and if path is non-nil, the reply has path.
+  """
+  [id text record path]
+  (def msg !{:id id :tag "warn" :text text})
+  (when record
+    (put! msg :line (record :line))
+    (put! msg :col (record :col)))
+  (when path (put! msg :path path))
+  (serve-send msg))
+
+(defn- serve-entry-key
+  """
+  Returns the reference of entry, a binding's entry in an environment, or
+  entry if it has none. A redefinition with ^*redef* set makes a new entry
+  with the same reference, and an imported entry has the defining entry as
+  its prototype, so the result is the same for all of them.
+  """
+  [entry]
+  (or (get entry :ref) entry))
+
+(defn- serve-record
+  """
+  Returns the history record of form at line and col, built from deps, the
+  entries ^compile appended. :defs lists the bindings the form defines, :refs
+  maps each binding it uses to a table of the kinds of use, and :entries is
+  entries, the keys from ^serve-entry-key of the bindings it defines.
+  """
+  [form line col deps entries]
+  (def defs ![])
+  (def refs !{})
+  (each [kind sym] deps
+    (if (or (= kind :def) (= kind :var))
+      (array/push! defs sym)
+      (do
+        (unless (get refs sym) (put! refs sym !{}))
+        (put! (get refs sym) kind true))))
+  !{:form form :line line :col col :defs defs :refs refs :entries entries})
+
+(defn- serve-remember
+  """
+  Adds record to the history of session, in place of the records that defined
+  the same bindings. A record that defines no binding is kept instead in the
+  expressions of session, in place of the one at the same line. Returns the
+  bindings that an earlier record defined.
+  """
+  [session record]
+  (def definers (session :definers))
+  (def changed ![])
+  (each sym (record :defs)
+    (when-let [old (get definers sym)]
+      (array/push! changed sym)
+      (put! old :defs (filter #(not= $ sym) (old :defs))))
+    (put! definers sym record))
+  (def history (session :history))
+  (def kept (filter (fn [r] (not (empty? (r :defs)))) history))
+  (array/clear! history)
+  (array/concat! history kept)
+  (if (empty? (record :defs))
+    (put! (session :exprs) (record :line) record)
+    (do
+      (put! (session :exprs) (record :line) nil)
+      (array/push! history record)))
+  changed)
+
+(defn- serve-affected
+  """
+  Returns the records in the history and expressions of session whose values
+  depend on a binding in changed, other than current, in an order in which
+  each record follows the records it uses. A record depends on a binding when it uses it
+  outside a function or as a macro, or uses a binding whose definition
+  depends on it in any way.
+  """
+  [session changed current]
+  (def definers (session :definers))
+  (def changed-set (tabseq [sym :in changed] sym true))
+  (def memo !{})
+  (defn reaches? [sym]
+    (cond
+      (get changed-set sym) true
+      (has-key? memo sym) (get memo sym)
+      (do
+        (put! memo sym false)
+        (def r (get definers sym))
+        (def result (truthy? (and r (not= r current)
+                                  (any? (map reaches? (keys (r :refs)))))))
+        (put! memo sym result)
+        result)))
+  (defn depends? [r]
+    (and (not= r current)
+         (truthy? (find (fn [[sym kinds]]
+                          (and (or (get kinds :use) (get kinds :macro)) (reaches? sym)))
+                        (pairs (r :refs))))))
+  (def records (array/concat! (array/slice (session :history))
+                              (sort-by #($ :line) (values (session :exprs)))))
+  (def affected (filter depends? records))
+  (def in-set (tabseq [r :in affected] r true))
+  (def ordered ![])
+  (def visited !{})
+  (defn visit [r]
+    (unless (get visited r)
+      (put! visited r true)
+      (each sym (keys (r :refs))
+        (when-let [d (get definers sym)]
+          (when (get in-set d) (visit d))))
+      (array/push! ordered r)))
+  (each r affected (visit r))
+  ordered)
+
+(defn- serve-eval
+  """
+  Compiles and runs form in session and sends the replies for it. line and
+  col are the form's position. opts is a table with the request's :id and
+  :limit, and :reeval set for a form evaluated again because of a dependency.
+  Returns the record of the form, or nil if it did not compile.
+  """
+  [session form line col opts]
+  (def id (opts :id))
+  (def env (session :env))
+  (def where (session :where))
+  (defn reply [tag & kvs]
+    (def msg (table :id id :tag tag |kvs))
+    (when (opts :reeval) (put! msg :reeval true))
+    (serve-send msg))
+  (defn err-reply [text line col & kvs]
+    (reply "err" :text text :line line :col col |kvs))
+  (defn output [stream]
+    (fn [x] (serve-send {:id id :tag "out" :stream stream :text (string x)})))
+  (def lints ![])
+  (def deps ![])
+  (def thunk (compile form env where lints deps))
+  (each [level lline lcol msg] (distinct lints)
+    (when (<= (get lint-levels level 0) 2)
+      (reply "warn" :text (string "compile warning: " msg)
+             :line (or lline line) :col (or lcol col))))
+  (if-not (function? thunk)
+    (do
+      (def macrof (get thunk :fiber))
+      (def text (string "compile error: "
+                        (if macrof (string (fiber/status macrof) ": "))
+                        (get thunk :error)))
+      (if macrof
+        (err-reply text (get thunk :line line) (get thunk :column col)
+                   :stack (serve-stack macrof))
+        (err-reply text (get thunk :line line) (get thunk :column col)))
+      nil)
+    (do
+      ; The fiber's environment is the file's, so that ^curenv and ^import
+      ; see it. The dynamic bindings are set in it for the evaluation and
+      ; restored afterwards.
+      (def dyns [*out* (output "out") *err* (output "err")
+                 *module-make-env* serve-make-env *modpath* (session :modpath)])
+      (def defined (seq [[kind sym] :in deps :when (or (= kind :def) (= kind :var))] sym))
+      (def bindings (partition 2 dyns))
+      (def saved (map (fn [[k _]] [k (table/rawget env k)]) bindings))
+      (each [k v] bindings (put! env k v))
+      (def f (fiber/new thunk :ydtr env))
+      (def x (resume f))
+      (each [k v] saved (put! env k v))
+      (case (fiber/status f)
+        :dead
+        (do
+          (put! env '_ !{:value x :private true})
+          (def text (string/format "%n" x))
+          (def limit (opts :limit))
+          (if (and limit (> (length text) limit))
+            (reply "ret" :text (string/slice text 0 limit) :line line :col col
+                   :truncated true)
+            (reply "ret" :text text :line line :col col)))
+        :error
+        (err-reply (serve-text x) line col :stack (serve-stack f))
+        :interrupted
+        (err-reply "interrupted" line col)
+        (err-reply (string "evaluation stopped with status " (fiber/status f)
+                           ": " (serve-text x))
+                   line col))
+      (serve-record form line col deps
+                    (seq [sym :in defined :let [entry (table/rawget env sym)] :when (table? entry)]
+                      (serve-entry-key entry))))))
+
+(defn- serve-warn-imports
+  """
+  Sends a warn reply to request id for each form in the session of another
+  file whose value depends, through an import, on a binding that a record in
+  records defines.
+  """
+  [sessions session records id]
+  (def entries (tabseq [r :in records e :in (r :entries)] e true))
+  (unless (empty? entries)
+    (each key (sort (filter string? (keys sessions)))
+      (def other (sessions key))
+      (unless (= other session)
+        (def aliases (seq [[sym entry] :in (pairs (other :env))
+                           :when (and (table? entry) (get entries (serve-entry-key entry)))]
+                       sym))
+        (unless (empty? aliases)
+          (def text (string (string/join ", " (map string (sort aliases)))
+                            " was redefined in " (session :where)
+                            " and this form was not evaluated again"))
+          (each r (sort-by #($ :line) (serve-affected other aliases nil))
+            (serve-warn id text r key)))))))
+
+(defn- serve-warn-reload
+  """
+  Sends a warn reply to request id for each file whose session imported a
+  binding from old, the environment that path had before it was loaded again.
+  """
+  [sessions path old id]
+  (def entries (tabseq [[_ entry] :in (pairs old) :when (table? entry)]
+                 (serve-entry-key entry) true))
+  (each key (sort (filter string? (keys sessions)))
+    (unless (= key path)
+      (def env ((sessions key) :env))
+      (when (find (fn [[_ entry]] (and (table? entry) (get entries (serve-entry-key entry))))
+                  (pairs env))
+        (serve-warn id (string path " was loaded again and the bindings imported from it"
+                               " are those of its earlier environment")
+                    nil key)))))
+
+(defn- serve-form
+  """
+  Evaluates form as serve-eval does, records it in session, and evaluates
+  again the records whose values depend on a binding it redefined, unless
+  (opts :no-reeval) is set. Sends a warning for each such record that is not
+  evaluated again, and for each form in another file that depends on a
+  binding the evaluated records define. Sends no warning if (opts :load) is
+  set.
+  """
+  [session form line col opts]
+  (when-let [record (serve-eval session form line col opts)]
+    (def evaluated ![record])
+    (def changed (serve-remember session record))
+    (unless (or (empty? changed) (opts :load))
+      (def reopts (table/setproto! !{:reeval true} opts))
+      (def stale ![])
+      (each r (serve-affected session changed record)
+        (if (or (opts :no-reeval) (empty? (r :defs)))
+          (array/push! stale r)
+          (when-let [again (serve-eval session (r :form) (r :line) (r :col) reopts)]
+            (serve-remember session again)
+            (array/push! evaluated again))))
+      (def text (string (string/join ", " (map string changed))
+                        " was redefined and this form was not evaluated again"))
+      (each r (sort-by #($ :line) stale)
+        (serve-warn (opts :id) text r nil)))
+    (unless (opts :load)
+      (serve-warn-imports (opts :sessions) session evaluated (opts :id)))))
+
+(defn- serve-code
+  """
+  Parses code as source starting at line and col and evaluates each form in
+  session in turn. A parse error is reported after the forms before it.
+  """
+  [session code line col opts]
+  (def p (parser/new))
+  ; The parser counts columns from 0 and a request counts them from 1.
+  (:where p line (- col 1))
+  (:consume p code)
+  (unless (= (:status p) :error) (:eof p))
+  (while (:has-more p)
+    (def wrapped (:produce p true))
+    (def [fline fcol] (tuple/sourcemap wrapped))
+    (serve-form session (in wrapped 0) fline fcol opts))
+  (when (= (:status p) :error)
+    (def [eline ecol] (:where p))
+    (serve-send {:id (opts :id) :tag "err" :text (string "parse error: " (:error p))
+                 :line eline :col ecol})))
+
+(defn- serve-field
+  "Returns field of req, a table decoded from JSON, with null as nil."
+  [req field]
+  (def x (get req field))
+  (if (= x json/null) nil x))
+
+(defn- serve-request
+  "Handles one line of input from the client and sends its replies."
+  [sessions line]
+  (def [ok req] (protect (json/decode line)))
+  (cond
+    (not ok)
+    (serve-send {:tag "err" :text (string "invalid request: " (serve-text req))})
+    (not (dictionary? req))
+    (serve-send {:tag "err" :text "invalid request: not an object"})
+    (do
+      (def id (serve-field req "id"))
+      (def op (serve-field req "op"))
+      (def path (serve-field req "path"))
+      (def code (or (serve-field req "code") ""))
+      (def limit (if (has-key? req "limit") (serve-field req "limit") serve-default-limit))
+      (def opts !{:id id :limit limit :sessions sessions
+                  :no-reeval (= false (get req "reeval"))})
+      (case op
+        "eval"
+        (serve-code (serve-session sessions path false) code
+                    (or (serve-field req "line") 1) (or (serve-field req "col") 1) opts)
+        "load"
+        (do
+          (def old (if path (get (dyn *module-cache* module/cache) path)))
+          (put! opts :load true)
+          (serve-code (serve-session sessions path true) code 1 1 opts)
+          (when old (serve-warn-reload sessions path old id)))
+        (serve-send {:id id :tag "err" :text (string "unknown op: " (serve-text op))}))
+      (serve-send {:id id :tag "done"}))))
+
+(defn- cli-serve
+  """
+  Runs the serve mode until stdin is closed. A SIGINT interrupts the running
+  evaluation where the platform supports it.
+  """
+  []
+  (compwhen (dyn 'os/sigaction)
+    (unless (= :windows (os/which))
+      (os/sigaction :int (fn [] nil) true)))
+  (def sessions !{})
+  ; Only the evaluation fiber masks an interrupt. An interrupt that reaches
+  ; this loop suspends the task until the event loop has run the handler, and
+  ; the task then resumes at the same instruction.
+  (forever
+    (def line (file/read stdin :line))
+    (unless line (break))
+    (unless (empty? (string/trim line))
+      (serve-request sessions line))))
+
 (defn cli-main
   """
   Entrance for the Wattle CLI tool. Invokes the CLI interface when called with the command line
@@ -7542,7 +7938,8 @@
     "build" (cli-build sub)
     "gum" (cli-gum (get sub :opts) (get sub :params))
     "apps" (cli-apps sub)
-    "deps" (cli-deps sub)))
+    "deps" (cli-deps sub)
+    "serve" (cli-serve)))
 
 ;;;
 ;;;

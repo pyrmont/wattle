@@ -1,0 +1,130 @@
+---
+Title: WATTLE-SERVE(1)
+Authors: Michael Camilleri <mike@inqk.net>
+Date: 2026-12-03
+Project: Wattle
+Version: DEVEL
+---
+
+NAME
+====
+
+**wattle-serve** - evaluate code sent by an editor
+
+SYNOPSIS
+========
+
+**wattle serve**
+
+DESCRIPTION
+===========
+
+**wattle serve** reads requests from standard input and writes replies to
+standard output. Each request and each reply is a JSON object on one line. The
+command exits with status 0 when standard input is closed. **s** is a synonym
+for ***serve***.
+
+Each file named in a request has its own environment. That environment is the
+file's entry in the module cache, so an ``import`` of the file in another
+environment uses the same bindings. The file must exist for an ``import`` to
+find it. A request without a path uses one shared scratch environment. The
+environments that **wattle serve** creates compile top-level definitions with
+``*redef*`` set, so a function that calls a redefined function calls the new
+definition.
+
+When a form redefines a binding, **wattle serve** evaluates again each earlier
+form whose value depends on that binding, in dependency order. A value depends
+on a binding when its form uses the binding outside a function, expands it as
+a macro, or uses another binding whose definition depends on it. Only forms
+that define a binding are evaluated again.
+
+**wattle serve** sends a ``warn`` reply for each form that depends on a
+redefined binding and is not evaluated again: an expression, a form in
+another file that imports the binding, and with ``"reeval":false`` any form.
+It also sends one for each file that imported a file that ``load`` replaced,
+since that file's imported bindings are those of the replaced environment.
+``load`` sends no warning about the forms it evaluates.
+
+REQUESTS
+========
+
+Every request has an ``op`` field. It can have an ``id`` field of any JSON
+type, which each reply to it repeats.
+
+- ``eval``:
+  Evaluates each top-level form in ``code`` in the environment of the file at
+  ``path``. ``line`` and ``col`` give the position of the start of ``code`` in
+  the file, and default to 1.
+
+- ``load``:
+  Replaces the environment of the file at ``path`` with a new one and
+  evaluates all of ``code`` in it.
+
+Both take two more fields:
+
+- ``limit``:
+  The longest result, in characters, that a ``ret`` reply includes. A longer
+  result is cut at the limit. ``null`` sets no limit. The default is 4096.
+
+- ``reeval``:
+  If ``false``, no form is evaluated again because of a redefinition.
+
+REPLIES
+=======
+
+Every reply has a ``tag`` field.
+
+- ``out``:
+  Text that the code printed. ``stream`` is ``out`` or ``err``.
+
+- ``ret``:
+  The printed value of one form, in ``text``, with its position in ``line``
+  and ``col``. ``truncated`` is ``true`` when the text was cut at the limit.
+  ``reeval`` is ``true`` for a form evaluated again because of a
+  redefinition. The full value is bound to ``_`` in the environment.
+
+- ``err``:
+  A parse error, a compile error, a raised error or an interruption, with the
+  message in ``text`` and the position in ``line`` and ``col``. ``stack`` lists
+  the frames of a raised error, each with ``name``, ``path``, ``line`` and
+  ``col``.
+
+- ``warn``:
+  A compile warning, or a form whose value may be out of date, with the
+  message in ``text``. ``line`` and ``col`` give the position of the form,
+  and ``path`` is present when the form is in a file other than the
+  request's.
+
+- ``done``:
+  The last reply to a request.
+
+A request that is not valid JSON, or not an object, receives a single ``err``
+reply with no ``id``.
+
+INTERRUPTING
+============
+
+A SIGINT stops the evaluation that is running, which is reported as an ``err``
+with the text ``interrupted``. The environment keeps the bindings made before
+it. A SIGINT does not stop **wattle serve** itself. Windows has no interrupt,
+and a client there restarts the process instead.
+
+Code that writes to the standard output stream directly, rather than through
+``*out*``, writes into the stream of replies.
+
+EXAMPLES
+========
+
+Evaluate two forms in the environment of _day01.wattle_:
+
+````
+$ echo '{"id":1,"op":"eval","path":"/aoc/day01.wattle","code":"(def x 2) (* x 3)"}' | wattle serve
+{"id":1,"tag":"ret","line":1,"text":"2","col":1}
+{"id":1,"tag":"ret","line":1,"text":"6","col":11}
+{"tag":"done","id":1}
+````
+
+SEE ALSO
+========
+
+`wattle(1)`, `wattle-run(1)`

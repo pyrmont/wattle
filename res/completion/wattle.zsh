@@ -50,6 +50,7 @@ _wattle() {
         'deps:Manage the dependencies of a project'
         'help:Describe a subcommand'
         'run:Run a script, evaluate code or start the REPL'
+        'serve:Evaluate code sent by an editor'
         'test:Run the tests in ./test'
     )
 
@@ -153,6 +154,9 @@ _wattle() {
                     shift words
                     (( CURRENT-- ))
                     _wattle_run_options && ret=0
+                    ;;
+                s|serve)
+                    _arguments -s '(- *)'{-h,--help}'[Show usage and exit]' && ret=0
                     ;;
                 t|test)
                     shift words

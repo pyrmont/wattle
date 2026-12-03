@@ -18,11 +18,11 @@ const build_name = "zig";
 /// register does not skip a case -- it refuses to load, and the whole suite is
 /// lost with it.
 ///
-/// `-Dreduced-os=true` registers four `os` bindings and no more. Nine suites
-/// reach past them: `suite-os` tests the OS library, and the other eight use
+/// `-Dreduced-os=true` registers four `os` bindings and no more. Ten suites
+/// reach past them: `suite-os` tests the OS library, and the other nine use
 /// the filesystem, the environment or a subprocess. The other 36 suites run
 /// under this configuration. `needs_processes` marks a suite that also needs
-/// the process subsystem; no suite sets it now.
+/// the process subsystem: `suite-gum-copy`, `suite-serve` and `suite-test`.
 ///
 /// `pty` is not a condition. It passes the suite the path of `wattle-pty`,
 /// the pseudo-terminal harness, as its argument, where the target has the
@@ -68,6 +68,7 @@ const test_suites = &[_]Suite{
     .{ .path = "test/suite-parse.wattle" },
     .{ .path = "test/suite-peg.wattle" },
     .{ .path = "test/suite-pp.wattle" },
+    .{ .path = "test/suite-serve.wattle", .needs_os = true, .needs_processes = true },
     .{ .path = "test/suite-specials.wattle" },
     .{ .path = "test/suite-string.wattle" },
     .{ .path = "test/suite-strtod.wattle" },
@@ -777,7 +778,7 @@ pub fn build(b: *std.Build) void {
     if (!wasm) client.link_gc_sections = false;
     b.installArtifact(client);
     if (!wasm) {
-        for ([_][]const u8{ "wattle.1", "wattle-apps.1", "wattle-build.1", "wattle-check.1", "wattle-deps.1", "wattle-gum.1", "wattle-run.1", "wattle-test.1", "wattle-applications.7", "wattle-dependencies.7", "wattle-peg.7", "wattle-projects.7", "wattle.7" }) |page| {
+        for ([_][]const u8{ "wattle.1", "wattle-apps.1", "wattle-build.1", "wattle-check.1", "wattle-deps.1", "wattle-gum.1", "wattle-run.1", "wattle-serve.1", "wattle-test.1", "wattle-applications.7", "wattle-dependencies.7", "wattle-peg.7", "wattle-projects.7", "wattle.7" }) |page| {
             const dir = if (std.mem.endsWith(u8, page, ".7")) "man7" else "man1";
             b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(b.fmt("man/{s}/{s}", .{ dir, page })), .{ .custom = b.fmt("share/man/{s}", .{dir}) }, page).step);
         }
