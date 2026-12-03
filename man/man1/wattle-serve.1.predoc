@@ -60,7 +60,12 @@ type, which each reply to it repeats.
   Replaces the environment of the file at ``path`` with a new one and
   evaluates all of ``code`` in it.
 
-Both take two more fields:
+- ``doc``:
+  Replies with the documentation of the binding named by ``sym`` in the
+  environment of the file at ``path``, as ``doc`` prints it, in a ``doc``
+  reply. Nothing is evaluated or recorded.
+
+``eval`` and ``load`` take two more fields:
 
 - ``limit``:
   The longest result, in characters, that a ``ret`` reply includes. A longer
@@ -88,6 +93,9 @@ Every reply has a ``tag`` field.
   message in ``text`` and the position in ``line`` and ``col``. ``stack`` lists
   the frames of a raised error, each with ``name``, ``path``, ``line`` and
   ``col``.
+
+- ``doc``:
+  The documentation that a ``doc`` request asked for, in ``text``.
 
 - ``warn``:
   A compile warning, or a form whose value may be out of date, with the

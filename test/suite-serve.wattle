@@ -210,6 +210,23 @@
     (assert (and (= main-path (get reload-warn "path")) (nil? (get reload-warn "line")))
             "a file that imported a reloaded file receives one warning without a position")
 
+    ; Documentation.
+    (request conn {:id 34 :op "eval" :path main-path
+                   :code "(defn parse \"Parses the input.\" [s] s)"})
+    (def documented (request conn {:id 35 :op "doc" :path main-path :sym "parse"}))
+    (assert (deep= (vmap #(get $ "tag") documented) ["doc" "done"])
+            "doc replies with doc and then done")
+    (def doc-text (get (first documented) "text"))
+    (assert (and (string/find "(parse s)" doc-text) (string/find "Parses the input." doc-text)
+                 (not (string/find "\e" doc-text)))
+            "the text is the binding's documentation in the file's environment, without colour")
+    (assert (= "symbol nope not found.\n"
+               (get (first (request conn {:id 36 :op "doc" :path main-path :sym "nope"})) "text"))
+            "an unknown symbol is reported in the text")
+    (assert (deep= (texts "err" (request conn {:id 37 :op "doc" :path main-path}))
+                   ["doc requires sym"])
+            "doc without sym is an err")
+
     ; Requests that are not valid.
     (send conn "not an object")
     (assert (= "err" (get (read-message conn) "tag")) "a request that is not an object is an err")

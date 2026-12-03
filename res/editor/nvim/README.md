@@ -85,6 +85,10 @@ Finding the form at the cursor needs the Tree-sitter parser above.
 | `<localleader>ei` | interrupt the running evaluation                |
 | `<localleader>el` | open the log                                    |
 | `<localleader>ec` | clear the results shown in the buffer           |
+| `K`               | show the documentation of the symbol            |
+
+`K` shows the documentation of the binding as it is defined in the buffer's
+environment, so a function defined in the file shows its own docstring.
 
 The commands are `:WattleEval` (the whole buffer, or a range of lines),
 `:WattleLoad`, `:WattleInterrupt`, `:WattleLog`, `:WattleClear` and

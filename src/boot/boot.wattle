@@ -7843,6 +7843,23 @@
     (serve-send {:id (opts :id) :tag "err" :text (string "parse error: " (:error p))
                  :line eline :col ecol})))
 
+(defn- serve-doc
+  """
+  Sends the documentation of sym, a string naming a binding, in the
+  environment of session as a doc reply to request id. The text is what
+  ^doc* prints, without colour.
+  """
+  [session sym id]
+  (def out !"")
+  (def f (fiber/new (fn []
+                      (with-dyns [*out* out *doc-color* false]
+                        (doc* (symbol sym))))
+                    :e (session :env)))
+  (def x (resume f))
+  (if (= :error (fiber/status f))
+    (serve-send {:id id :tag "err" :text (serve-text x)})
+    (serve-send {:id id :tag "doc" :text (string out)})))
+
 (defn- serve-field
   "Returns field of req, a table decoded from JSON, with null as nil."
   [req field]
@@ -7876,6 +7893,10 @@
           (put! opts :load true)
           (serve-code (serve-session sessions path true) code 1 1 opts)
           (when old (serve-warn-reload sessions path old id)))
+        "doc"
+        (if-let [sym (serve-field req "sym")]
+          (serve-doc (serve-session sessions path false) sym id)
+          (serve-send {:id id :tag "err" :text "doc requires sym"}))
         (serve-send {:id id :tag "err" :text (string "unknown op: " (serve-text op))}))
       (serve-send {:id id :tag "done"}))))
 

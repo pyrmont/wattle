@@ -147,9 +147,9 @@ end
 ---------------------------------------------------------------------------
 -- The floating window
 
--- The window, the 0-based row of the log where the latest request starts,
--- and the window and cursor position when it was sent.
-local hud = { win = nil, start = nil, from = nil }
+-- The window, the id of the latest evaluation, the 0-based row of the log
+-- where it starts, and the window and cursor position when it was sent.
+local hud = { win = nil, id = nil, start = nil, from = nil }
 
 local function hud_close()
   if hud.win and vim.api.nvim_win_is_valid(hud.win) then
@@ -303,10 +303,22 @@ end
 ---------------------------------------------------------------------------
 -- Replies
 
+local show_doc
+
 local function on_reply(msg)
   local req = msg.id ~= nil and state.pending[msg.id] or nil
   if not req then
     if msg.tag == "err" then log("error", msg.text) end
+    return
+  end
+  if req.doc then
+    if msg.tag == "doc" then
+      show_doc(msg.text)
+    elseif msg.tag == "err" then
+      vim.notify("wattle: " .. msg.text, vim.log.levels.WARN)
+    elseif msg.tag == "done" then
+      state.pending[msg.id] = nil
+    end
     return
   end
   if msg.tag == "out" then
@@ -353,15 +365,20 @@ local function on_stdout(_, data)
   end
   if #lines == 0 then return end
   vim.schedule(function()
+    -- The window shows the latest evaluation, so only its replies or a
+    -- reply that is not to a request change it.
+    local changed = false
     for _, line in ipairs(lines) do
       local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
       if ok and type(msg) == "table" then
         on_reply(msg)
+        if msg.id == nil or msg.id == hud.id then changed = true end
       else
         log("error", "unreadable reply: " .. line)
+        changed = true
       end
     end
-    hud_update()
+    if changed then hud_update() end
   end)
 end
 
@@ -465,6 +482,7 @@ local function send(op, buf, code, line, col)
   local path = buffer_path(buf)
   -- A load reports every form with its line.
   state.pending[id] = { buf = buf, path = path, line = op == "eval" and line or nil }
+  hud.id = id
   if op == "load" then
     hud.start = header("load", "load (" .. short(path) .. ")")
   else
@@ -577,6 +595,62 @@ function M.clear()
   clear(buf, 0, -1)
 end
 
+-- Shows text, the documentation from a doc reply, in a floating window by
+-- the cursor. The text's blank lines at either end and the indentation of
+-- four that ^doc gives it are removed.
+show_doc = function(text)
+  local lines = vim.split(text, "\n", { plain = true })
+  while #lines > 0 and vim.trim(lines[1]) == "" do table.remove(lines, 1) end
+  while #lines > 0 and vim.trim(lines[#lines]) == "" do table.remove(lines) end
+  for i, line in ipairs(lines) do
+    lines[i] = (line:gsub("^    ", ""):gsub("%s+$", ""))
+  end
+  if #lines == 0 then return end
+  -- The line after the kind of binding gives its file, which is shortened
+  -- as the log's paths are.
+  if lines[2] then
+    local path, rest = lines[2]:match("^(/.-)( on line .*)$")
+    if path then lines[2] = short(path) .. rest end
+  end
+  local border = vim.g.wattle_hud_border
+  if border == nil and vim.o.winborder == "" then border = "rounded" end
+  vim.lsp.util.open_floating_preview(lines, "", { border = border, focus_id = "wattle_doc" })
+end
+
+-- Returns the symbol at the cursor in buf: the Tree-sitter symbol node if
+-- the parser is available, else the word at the cursor.
+local function symbol_at_cursor(buf)
+  local ok, parser = pcall(vim.treesitter.get_parser, buf, "wattle")
+  if ok and parser then
+    parser:parse()
+    local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+    local node = vim.treesitter.get_node({ bufnr = buf, pos = { row - 1, col } })
+    if node and node:type() == "symbol" then
+      return vim.treesitter.get_node_text(node, buf)
+    end
+  end
+  local word = vim.fn.expand("<cword>")
+  if word ~= "" then return word end
+end
+
+-- Shows the documentation of the symbol at the cursor, as the binding is
+-- defined in the buffer's environment.
+function M.doc()
+  local buf = vim.api.nvim_get_current_buf()
+  local sym = symbol_at_cursor(buf)
+  if not sym then
+    vim.notify("wattle: no symbol at the cursor", vim.log.levels.WARN)
+    return
+  end
+  local proc = start()
+  if not proc then return end
+  state.last_id = state.last_id + 1
+  local id = state.last_id
+  state.pending[id] = { buf = buf, doc = true }
+  local path = buffer_path(buf)
+  proc:write(vim.json.encode({ id = id, op = "doc", path = path, sym = sym }) .. "\n")
+end
+
 -- Sets the buffer-local mappings for buf.
 function M.attach(buf)
   local function map(mode, lhs, rhs, desc)
@@ -589,6 +663,7 @@ function M.attach(buf)
   map("n", "ei", M.interrupt, "Interrupt the evaluation")
   map("n", "el", M.log, "Open the evaluation log")
   map("n", "ec", M.clear, "Clear the results in the buffer")
+  vim.keymap.set("n", "K", M.doc, { buffer = buf, desc = "Show the documentation of the symbol" })
 end
 
 return M
