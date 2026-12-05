@@ -210,6 +210,17 @@
     (assert (and (= main-path (get reload-warn "path")) (nil? (get reload-warn "line")))
             "a file that imported a reloaded file receives one warning without a position")
 
+    ; A path that is not in normal form. An import normalizes the path of the
+    ; file it finds, which on Windows also replaces each backslash.
+    (def dotted-path (string dir "/./dotted.wattle"))
+    (def user-path (string dir "/user.wattle"))
+    (spit dotted-path "(def d 1)\n")
+    (request conn {:id 52 :op "eval" :path dotted-path :code "(def d 2)"})
+    (request conn {:id 53 :op "eval" :path user-path :code "(import ./dotted)"})
+    (assert (deep= (texts "ret" (request conn {:id 54 :op "eval" :path user-path :code "dotted/d"}))
+                   ["2"])
+            "an import of a file served by a path not in normal form uses its environment")
+
     ; Documentation.
     (request conn {:id 34 :op "eval" :path main-path
                    :code "(defn parse \"Parses the input.\" [s] s)"})

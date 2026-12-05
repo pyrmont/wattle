@@ -7531,6 +7531,14 @@
   (put! env *redef* true)
   env)
 
+(defn- serve-cache-key
+  """
+  Returns the key of path in ^module/cache: path normalized as
+  ^module/expand-path normalizes the path of an imported file.
+  """
+  [path]
+  (string (module/expand-path path ":all:")))
+
 (defn- serve-session
   """
   Returns the session for path from sessions, creating it if there is none.
@@ -7544,12 +7552,13 @@
   (if-let [session (and (not fresh) (get sessions key))]
     session
     (do
-      (def env (or (if (and path (not fresh)) (get cache path)) (serve-make-env)))
+      (def cache-key (if path (serve-cache-key path)))
+      (def env (or (if (and path (not fresh)) (get cache cache-key)) (serve-make-env)))
       (put! env *redef* true)
       (when path
         (put! env *current-file* path)
         (put! env :source path)
-        (put! cache path env))
+        (put! cache cache-key env))
       (def session !{:env env
                      :where (or path :scratch)
                      :history ![]
@@ -7924,7 +7933,7 @@
                     (or (serve-field req "line") 1) (or (serve-field req "col") 1) opts)
         "load"
         (do
-          (def old (if path (get (dyn *module-cache* module/cache) path)))
+          (def old (if path (get (dyn *module-cache* module/cache) (serve-cache-key path))))
           (put! opts :load true)
           (serve-code (serve-session sessions path true) code 1 1 opts)
           (when old (serve-warn-reload sessions path old id)))
