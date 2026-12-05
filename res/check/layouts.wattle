@@ -143,14 +143,14 @@
   (each path (tools/src-files)
     (def lines (string/split "\n" (slurp path)))
     (loop [i :range [0 (length lines)]]
-      (def m (peg/match `(* (thru "const ") (<- (some (+ :w "_"))) " = " (<- (thru -1)))
+      (def m (peg/match `(seq (thru "const ") ($ (some (alt :w "_"))) " = " ($ (thru -1)))
                         (lines i)))
       (when m
         (def [name rest] m)
-        (def direct (peg/match `(* "extern " (+ "struct" "union")) rest))
+        (def direct (peg/match `(seq "extern " (alt "struct" "union")) rest))
         (def conditional
           (and (not direct)
-               (peg/match `(+ "if (" "switch (" "(if (") rest)
+               (peg/match `(alt "if (" "switch (" "(if (") rest)
                (do (var found false)
                    (def stop (declaration-end lines i))
                    (loop [j :range [i (inc stop)]]
@@ -272,7 +272,7 @@
       (when at
         (def close (or (string/find "\n};" text at) (length text)))
         (def body (string/slice text at close))
-        (when (peg/match `(* (thru (* ":" :s* (+ "h." "c." "sys."))) (thru -1)) body)
+        (when (peg/match `(seq (thru (seq ":" :s* (alt "h." "c." "sys."))) (thru -1)) body)
           (put! tags "host" true))))
     (each [path text] texts
       (each i (word-hits text name)
@@ -297,7 +297,7 @@
                     (string/find "@bitCast" line)
                     (string/find "memcpy" line))
             (put! tags "repr" true))
-          (when (and (peg/match `(* :s* (some (+ :w "_")) ":" :s* (thru -1)) line)
+          (when (and (peg/match `(seq :s* (some (alt :w "_")) ":" :s* (thru -1)) line)
                      (container-is-extern text i))
             (put! tags "field" true)))))
     (put! out name (sort (keys tags))))
@@ -467,7 +467,7 @@
   (print "stripped " stripped " layouts the list does not fix")
   (def output (string (built :out) (built :err)))
   (def diagnostics
-    (filter #(peg/match `(* (thru ".zig:") (some :d) ":" (some :d) ": error:") $)
+    (filter #(peg/match `(seq (thru ".zig:") (some :d) ":" (some :d) ": error:") $)
             (string/split "\n" output)))
   (cond
     (not (empty? diagnostics))

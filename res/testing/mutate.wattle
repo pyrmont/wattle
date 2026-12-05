@@ -310,43 +310,43 @@
 
 ; Janet's `:w` is alphanumeric and does not include the underscore, so Python's
 ; `\w` -- and therefore `\b` -- is spelled out.
-(def- word `(choice :w "_"))
+(def- word `(alt :w "_"))
 (def- boundary `(not ~word))
-(def- after-boundary `(not (look -1 ~word)))
+(def- after-boundary `(not (peek -1 ~word)))
 
 ; Each entry is [pattern replacement name]. The order matters only in that
 ; `==` is tried before `!=`, so a line holding both yields two distinct sites
 ; rather than one applied twice.
 (def mutations
-  [[`(sequence (not (look -1 (set "<>=!+-*/"))) "<" (not (set "<="))) "<=" "lt->le"]
-   [`(sequence (not (look -1 (set "<>=!+-*/"))) ">" (not (set ">="))) ">=" "gt->ge"]
+  [[`(seq (not (peek -1 (set "<>=!+-*/"))) "<" (not (set "<="))) "<=" "lt->le"]
+   [`(seq (not (peek -1 (set "<>=!+-*/"))) ">" (not (set ">="))) ">=" "gt->ge"]
    [`"<=" "<" "le->lt"]
    [`">=" ">" "ge->gt"]
    [`"==" "!=" "eq->ne"]
    [`"!=" "==" "ne->eq"]
-   [`(sequence ~after-boundary "and" ~boundary) "or" "and->or"]
-   [`(sequence ~after-boundary "or" ~boundary) "and" "or->and"]
-   [`(sequence "+= 1" ~boundary) "+= 2" "step"]
-   [`(sequence "-= 1" ~boundary) "-= 2" "step"]
-   [`(sequence "+ 1" ~boundary) "+ 2" "off-by-one"]
-   [`(sequence "- 1" ~boundary) "- 2" "off-by-one"]
-   [`(sequence ~after-boundary "true" ~boundary) "false" "true->false"]
-   [`(sequence ~after-boundary "false" ~boundary) "true" "false->true"]])
+   [`(seq ~after-boundary "and" ~boundary) "or" "and->or"]
+   [`(seq ~after-boundary "or" ~boundary) "and" "or->and"]
+   [`(seq "+= 1" ~boundary) "+= 2" "step"]
+   [`(seq "-= 1" ~boundary) "-= 2" "step"]
+   [`(seq "+ 1" ~boundary) "+ 2" "off-by-one"]
+   [`(seq "- 1" ~boundary) "- 2" "off-by-one"]
+   [`(seq ~after-boundary "true" ~boundary) "false" "true->false"]
+   [`(seq ~after-boundary "false" ~boundary) "true" "false->true"]])
 
 ; One compiled scanner per mutation, capturing the start and end of every
 ; non-overlapping occurrence -- which is what `re.finditer` gives.
 (def- scanners
   (map (fn [[patt _ _]]
-         (peg/compile `(any (choice (sequence (position) ~patt (position)) 1))))
+         (peg/compile `(any (alt (seq ($pos) ~patt ($pos)) 1))))
        mutations))
 
 ; A string literal, for blanking: `"(?:[^"\\]|\\.)*"`.
 (def- string-literal
   (peg/compile
-    `(any (choice
-            (sequence (position)
-                      "\"" (any (choice (sequence "\\" 1) (if-not (set "\"\\") 1))) "\""
-                      (position))
+    `(any (alt
+            (seq ($pos)
+                 "\"" (any (alt (seq "\\" 1) (if-not (set "\"\\") 1))) "\""
+                 ($pos))
             1))))
 
 (defn- blank-strings

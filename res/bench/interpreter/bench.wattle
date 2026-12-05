@@ -72,7 +72,7 @@
 
 ; A PEG match: the work happens inside the matcher, so this is the control. A
 ; dispatch change that moves this number is measuring something else.
-(def- word-peg (peg/compile '(any (+ (<- (some (range "az" "AZ"))) 1))))
+(def- word-peg (peg/compile '(any (alt ($ (some (range "az" "AZ"))) 1))))
 (def- peg-text (string/repeat "the quick brown fox jumps over 13 lazy dogs. " 400))
 
 (defn- pegmatch []
@@ -99,7 +99,7 @@
 
 ; A PEG function capture invokes a Wattle callback from the matcher.
 (def- double-it (fn [s] (* 2 (scan-number s))))
-(def- digit-peg (peg/compile `(any (+ (/ (<- (some (range "09"))) ~double-it) 1))))
+(def- digit-peg (peg/compile `(any (alt (! ($ (some (range "09"))) ~double-it) 1))))
 (def- digit-text (string/repeat "ab 12 cd 345 ef 6 " 300))
 
 (defn- pegcall []

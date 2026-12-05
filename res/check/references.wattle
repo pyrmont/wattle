@@ -139,8 +139,8 @@
   (for i 0 (length lines)
     (def line (lines i))
     ; A comment line, in any of Zig's three spellings.
-    (when (peg/match `(* (any " ") "//") line)
-      (each span (or (peg/match `(any (+ (* "`" (<- (some (if-not "`" 1))) "`") 1)) line) [])
+    (when (peg/match `(seq (any " ") "//") line)
+      (each span (or (peg/match `(any (alt (seq "`" ($ (some (if-not "`" 1))) "`") 1)) line) [])
         (def bare (if (string/has-suffix? "()" span)
                     (string/slice span 0 -3)
                     span))
@@ -152,7 +152,7 @@
         (unless (or (string/has-prefix? "std." bare)
                     (suffixes (last parts)))
         (each part parts
-          (when (peg/match `(* (<- (* (+ :a "_") (any (+ :w "_")))) -1) part)
+          (when (peg/match `(seq ($ (seq (alt :a "_") (any (alt :w "_")))) -1) part)
             (array/push! out [part (inc i)])))))))
   out)
 
@@ -163,7 +163,7 @@
     (or (string/has-prefix? "janet_" name)
         (string/has-prefix? "janetc_" name)) "c-era"
     ; camelCase: a lowercase run, then an uppercase, then anything.
-    (peg/match `(* (some (range "az" "09")) (range "AZ") (any (+ :w "_")) -1) name) "unresolved"
+    (peg/match `(seq (some (range "az" "09")) (range "AZ") (any (alt :w "_")) -1) name) "unresolved"
     nil))
 
 (defn main [& argv]

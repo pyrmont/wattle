@@ -16,7 +16,7 @@
 //!
 //!  - the array and buffer pushes, reached from `pushcap` on almost every
 //!    capturing rule;
-//!  - a call into arbitrary Janet code, which `(cmt ...)` and `(/ ...)` make
+//!  - a call into arbitrary Janet code, which `(keep! ...)` and `(replace! ...)` make
 //!    with the captures so far, in the middle of the matcher's own recursion;
 //!  - the allocators the compiler reaches.
 //!
@@ -104,71 +104,60 @@ const peg_methods = [_]method_type.Method{
 };
 
 /// Every special a grammar may name, and the compiler behind it. Several
-/// spellings share a compiler, as `(<- ...)`, `(capture ...)` and
-/// `(quote ...)` do.
+/// spellings share a compiler, as `(replace! ...)` and `(! ...)` do.
 ///
 /// Kept in lexical order, because `findSpecial` below binary-searches it. The
 /// `comptime` block at the end of the file checks that, so a table out of
 /// order fails the build rather than silently failing to find half its
 /// entries.
 const peg_specials = [_]SpecialPair{
-    .{ .name = "!", .special = specNot },
-    .{ .name = "$", .special = specPosition },
-    .{ .name = "%", .special = specAccumulate },
-    .{ .name = "*", .special = specSequence },
-    .{ .name = "+", .special = specChoice },
-    .{ .name = "->", .special = specReference },
-    .{ .name = "/", .special = specReplace },
-    .{ .name = "<-", .special = specCapture },
-    .{ .name = ">", .special = specLook },
+    .{ .name = "!", .special = specReplace },
+    .{ .name = "$", .special = specCapture },
+    .{ .name = "$arg", .special = specArg },
+    .{ .name = "$col", .special = specCol },
+    .{ .name = "$const", .special = specConst },
+    .{ .name = "$int", .special = specIntLe },
+    .{ .name = "$int-be", .special = specIntBe },
+    .{ .name = "$line", .special = specLine },
+    .{ .name = "$num", .special = specNum },
+    .{ .name = "$pos", .special = specPos },
+    .{ .name = "$ref", .special = specRecapture },
+    .{ .name = "$uint", .special = specUintLe },
+    .{ .name = "$uint-be", .special = specUintBe },
+    .{ .name = ">", .special = specPeek },
     .{ .name = "?", .special = specOpt },
     .{ .name = "??", .special = specDebug },
-    .{ .name = "accumulate", .special = specAccumulate },
+    .{ .name = "alt", .special = specAlt },
     .{ .name = "any", .special = specAny },
-    .{ .name = "argument", .special = specArgument },
-    .{ .name = "at-least", .special = specAtleast },
-    .{ .name = "at-most", .special = specAtmost },
-    .{ .name = "backmatch", .special = specBackmatch },
-    .{ .name = "backref", .special = specReference },
-    .{ .name = "between", .special = specBetween },
-    .{ .name = "capture", .special = specCapture },
-    .{ .name = "choice", .special = specChoice },
-    .{ .name = "cms", .special = specMatchtimeSplice },
-    .{ .name = "cmt", .special = specMatchtime },
-    .{ .name = "column", .special = specColumn },
-    .{ .name = "constant", .special = specConstant },
+    .{ .name = "cut", .special = specCut },
     .{ .name = "debug", .special = specDebug },
-    .{ .name = "drop", .special = specDrop },
+    .{ .name = "drop!", .special = specDrop },
+    .{ .name = "drop-tags!", .special = specDropTags },
+    .{ .name = "drop-vals!", .special = specDropVals },
     .{ .name = "error", .special = specError },
-    .{ .name = "group", .special = specGroup },
+    .{ .name = "group!", .special = specGroup },
     .{ .name = "if", .special = specIf },
     .{ .name = "if-not", .special = specIfnot },
-    .{ .name = "int", .special = specIntLe },
-    .{ .name = "int-be", .special = specIntBe },
-    .{ .name = "lenprefix", .special = specLenprefix },
-    .{ .name = "line", .special = specLine },
-    .{ .name = "look", .special = specLook },
+    .{ .name = "in", .special = specIn },
+    .{ .name = "join!", .special = specJoin },
+    .{ .name = "keep!", .special = specKeep },
+    .{ .name = "keep-each!", .special = specKeepEach },
+    .{ .name = "max", .special = specMax },
+    .{ .name = "min", .special = specMin },
     .{ .name = "not", .special = specNot },
-    .{ .name = "nth", .special = specNth },
-    .{ .name = "number", .special = specCaptureNumber },
-    .{ .name = "only-tags", .special = specOnlyTags },
+    .{ .name = "nth!", .special = specNth },
     .{ .name = "opt", .special = specOpt },
-    .{ .name = "position", .special = specPosition },
-    .{ .name = "quote", .special = specCapture },
+    .{ .name = "peek", .special = specPeek },
     .{ .name = "range", .special = specRange },
-    .{ .name = "repeat", .special = specRepeat },
-    .{ .name = "replace", .special = specReplace },
-    .{ .name = "sequence", .special = specSequence },
+    .{ .name = "ref", .special = specRef },
+    .{ .name = "rep", .special = specRep },
+    .{ .name = "replace!", .special = specReplace },
+    .{ .name = "seq", .special = specSeq },
     .{ .name = "set", .special = specSet },
     .{ .name = "some", .special = specSome },
     .{ .name = "split", .special = specSplit },
-    .{ .name = "sub", .special = specSub },
     .{ .name = "thru", .special = specThru },
-    .{ .name = "til", .special = specTil },
     .{ .name = "to", .special = specTo },
-    .{ .name = "uint", .special = specUintLe },
-    .{ .name = "uint-be", .special = specUintBe },
-    .{ .name = "unref", .special = specUnref },
 };
 
 /// The budget both recursions start from, which is `config.recursion_guard`.
@@ -212,7 +201,7 @@ const LineCol = struct {
 };
 
 /// Whether captures are collected as values or concatenated into `scratch`.
-/// `(% ...)` and `(<- ...)` swap between them and put the old mode back.
+/// `(join! ...)` and `($ ...)` swap between them and put the old mode back.
 const Mode = enum(c_int) {
     normal = 0,
     accumulate = 1,
@@ -270,7 +259,7 @@ const PegCall = struct {
 /// so it is a native struct: nothing outside ever sees the layout.
 const PegState = struct {
     text_start: [*]const u8,
-    /// Restricted by `(sub ...)`, `(til ...)` and `(split ...)` while their
+    /// Restricted by `(in ...)`, `(cut ...)` and `(split ...)` while their
     /// inner pattern runs, and put back afterwards.
     text_end: [*]const u8,
     /// The real end of input, which the line map needs whatever `text_end`
@@ -345,24 +334,24 @@ pub fn libPeg(env: *tables.Table) raise.Error!void {
             "^default-peg-grammar for the grammar of the peg."),
         corefn.reg("peg/match", &nfunPegMatch, @src(), "(peg/match peg text)\n(peg/match peg text start & args)", "Matches a Parsing Expression Grammar to a byte string and returns an array of captured values. " ++
             "Returns nil if text does not match the language defined by peg. A grammar is a string, a list whose first element is a combinator, or a map or table of named rules with a :main entry. text is a string, buffer, symbol or keyword. " ++
-            "Matching starts at start, which defaults to 0, and args are available to the grammar as `(argument n)`."),
+            "Matching starts at start, which defaults to 0, and args are available to the grammar as `($arg n)`."),
         corefn.reg("peg/find", &nfunPegFind, @src(), "(peg/find peg text)\n(peg/find peg text start & args)", "Finds the first index where the peg matches in text. Returns an integer, or nil if not found. " ++
-            "Matching starts at start, which defaults to 0, and args are available to the grammar as `(argument n)`."),
+            "Matching starts at start, which defaults to 0, and args are available to the grammar as `($arg n)`."),
         corefn.reg("peg/find-all", &nfunPegFindAll, @src(), "(peg/find-all peg text)\n(peg/find-all peg text start & args)", "Finds all indexes where the peg matches in text. Returns an array of integers. " ++
-            "Matching starts at start, which defaults to 0, and args are available to the grammar as `(argument n)`."),
+            "Matching starts at start, which defaults to 0, and args are available to the grammar as `($arg n)`."),
         corefn.reg("peg/replace", &nfunPegReplace, @src(), "(peg/replace peg subst text)\n(peg/replace peg subst text start & args)", "Replaces the first match of peg in text with subst, returning a new buffer. " ++
             "The peg does not need to make captures to do replacement. " ++
             "If subst is a function, it will be called with the " ++
             "matching text followed by any captures. " ++
             "Any other subst is converted to a string as by ^string, so nil removes the match. " ++
-            "Matching starts at start, which defaults to 0, and args are available to the grammar as `(argument n)`. " ++
+            "Matching starts at start, which defaults to 0, and args are available to the grammar as `($arg n)`. " ++
             "If no matches are found, returns the input string in a new buffer."),
         corefn.reg("peg/replace-all", &nfunPegReplaceAll, @src(), "(peg/replace-all peg subst text)\n(peg/replace-all peg subst text start & args)", "Replaces all matches of peg in text with subst, returning a new buffer. " ++
             "The peg does not need to make captures to do replacement. " ++
             "If subst is a function, it will be called with the " ++
             "matching text followed by any captures. " ++
             "Any other subst is converted to a string as by ^string, so nil removes the match. " ++
-            "Matching starts at start, which defaults to 0, and args are available to the grammar as `(argument n)`."),
+            "Matching starts at start, which defaults to 0, and args are available to the grammar as `($arg n)`."),
     };
     corefn.install(env, entries);
     try registry.registerAbstractType(&pegType);
@@ -409,7 +398,7 @@ fn capLoad(s: *PegState, cs: CapState) void {
 }
 
 /// Rewinds after a success, keeping the tagged captures so that a later
-/// `(-> :tag)` can still find them.
+/// `($ref :tag)` can still find them.
 fn capLoadKeept(s: *PegState, cs: CapState) void {
     s.scratch.count = cs.scratch;
     s.captures.count = cs.cap;
@@ -616,11 +605,11 @@ fn findSpecial(sym: [*:0]const u8) ?Special {
     return null;
 }
 
-/// The line and column `position` falls on, which is what `(line)` and
-/// `(column)` capture.
+/// The line and column `position` falls on, which is what `($line)` and
+/// `($col)` capture.
 ///
-/// The line map is built on first use and then kept, because `(line)` and
-/// `(column)` are usually either absent from a grammar or all over it. It is
+/// The line map is built on first use and then kept, because `($line)` and
+/// `($col)` are usually either absent from a grammar or all over it. It is
 /// `gc.smalloc` scratch rather than an owned allocation, and nothing frees it:
 /// the collector reclaims scratch at the next unwind, which is what makes the
 /// matcher's panic paths harmless.
@@ -763,7 +752,7 @@ fn pegNfunInit(argv: []repr.Value, get_replace: bool) raise.Error!PegCall {
     ret.s.linemap = null;
     ret.s.linemaplen = -1;
     ret.s.has_backref = ret.peg.has_backref;
-    // A `cmt` or `replace` callback can grow a buffer text, which would move
+    // A `keep!` or `replace!` callback can grow a buffer text, which would move
     // the bytes `text_start` points at. Pinned last, after every raise above.
     const text = argv[if (get_replace) 2 else 1];
     if (repr.checkType(text, repr.Tag.buffer)) {
@@ -814,7 +803,7 @@ fn pegCompile1(b: *Builder, peg_in: repr.Value) raise.Error!u32 {
 
     // Check the cache. A tuple gets only the local cache: in a different
     // grammar the same tuple can compile to a different rule, because
-    // `(+ :a :b)` depends on whatever `:a` and `:b` are bound to there.
+    // `(alt :a :b)` depends on whatever `:a` and `:b` are bound to there.
     const check = if (repr.checkType(peg, repr.Tag.tuple) or repr.checkType(peg, repr.Tag.vector))
         tables.rawget(grammar, peg)
     else
@@ -892,7 +881,7 @@ fn pegCompile1(b: *Builder, peg_in: repr.Value) raise.Error!u32 {
         },
         // A vector and a tuple are one combinator here. A grammar is written
         // quoted, so `[ ]` inside one is a vector where `( )` is a tuple, and
-        // `'(* [2 "a"] "b")` has to read the same as `'(* (2 "a") "b")`.
+        // `'(seq [2 "a"] "b")` has to read the same as `'(seq (2 "a") "b")`.
         repr.Tag.tuple, repr.Tag.vector => {
             var gathered = (try args_core.gather(peg)) orelse
                 return pegPanic(b, "unexpected peg source");
@@ -902,7 +891,7 @@ fn pegCompile1(b: *Builder, peg_in: repr.Value) raise.Error!u32 {
             if (args_core.checkint(tup[0])) {
                 const n = wrap.toInteger(tup[0]);
                 if (n < 0) return pegPanicf(b, "expected non-negative integer, got %d", .{n});
-                try specRepeat(b, tup);
+                try specCount(b, tup);
             } else if (!wrap.isSymbol(tup[0])) {
                 return pegPanicf(b, "expected grammar command, found %v", .{tup[0]});
             } else {
@@ -1124,10 +1113,11 @@ noinline fn pegDebug(s: *PegState, text: [*]const u8) raise.Error!void {
     }
 }
 
-/// The value a `replace`, `matchsplice` or `cmt` rule captures for `constant`:
-/// a lookup in a map or table, a call, or the constant itself. `from` is where
-/// this rule's own captures start on the capture stack. Kept out of `pegRule`
-/// so the lookups and the two calls into user code do not take frame space.
+/// The value a `replace`, `matchtime` or `matchsplice` rule captures for
+/// `constant`: a lookup in a map or table, a call, or the constant itself.
+/// `from` is where this rule's own captures start on the capture stack. Kept
+/// out of `pegRule` so the lookups and the two calls into user code do not
+/// take frame space.
 noinline fn replacement(s: *PegState, constant: repr.Value, from: usize) raise.Error!repr.Value {
     var cap = wrap.fromNil();
     switch (repr.typeOf(constant)) {
@@ -1241,7 +1231,7 @@ fn scanLeaf(s: *PegState, leaf: [*]const u32, text: [*]const u8) Scan {
 const Run = struct { text: [*]const u8, count: u32 };
 
 /// Matches `leaf` up to `hi` times from `text` without the recursion and the
-/// capture bookkeeping `(between ...)` otherwise does per match, for the rules
+/// capture bookkeeping the `between` rule otherwise does per match, for the rules
 /// that match a byte class or a literal and so push no capture. Null for any
 /// other rule, and for a literal of no bytes, which matches without advancing
 /// and is left to the general loop's guard against spinning.
@@ -1520,7 +1510,7 @@ fn pegRule(s: *PegState, rule_in: [*]const u32, text_in: [*]const u8) raise.Erro
             },
 
             .argument => {
-                // Signed, and both ends are tested. `(argument n)` takes a
+                // Signed, and both ends are tested. `($arg n)` takes a
                 // non-negative index from the compiler, but this word may have
                 // come off a stream instead, and `extrav` is null whenever
                 // `peg/match` was called with no extra arguments at all.
@@ -2029,9 +2019,9 @@ inline fn skip(pointer: [*]const u8, delta: usize) [*]const u8 {
     return @ptrFromInt(@intFromPtr(pointer) +% delta);
 }
 
-/// `(% patt)` and `(accumulate patt)`.
-fn specAccumulate(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specCap1(b, argv, constants.PegRule.accumulate);
+/// `(alt patt ...)`.
+fn specAlt(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specVariadic(b, argv, constants.PegRule.choice);
 }
 
 /// `(any patt)`.
@@ -2039,48 +2029,14 @@ fn specAny(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specRepeater(b, argv, 0);
 }
 
-/// `(argument n [tag])`, which captures one of the extra arguments
-/// `peg/match` was given.
-fn specArgument(b: *Builder, argv: []const repr.Value) raise.Error!void {
+/// `($arg n [tag])`, which captures one of the extra arguments `peg/match`
+/// was given.
+fn specArg(b: *Builder, argv: []const repr.Value) raise.Error!void {
     try pegArity(b, argv.len, 1, 2);
     const r = reserve(b, 3);
     const tag: u32 = if (argv.len == 2) try emitTag(b, argv[1]) else 0;
     const index = try pegGetnat(b, argv[0]);
     emit2(r, constants.PegRule.argument, @bitCast(index), tag);
-}
-
-/// `(at-least n patt)`.
-fn specAtleast(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegFixarity(b, argv.len, 2);
-    const r = reserve(b, 4);
-    const n = try pegGetnat(b, argv[0]);
-    const subrule = try pegCompile1(b, argv[1]);
-    emit3(r, constants.PegRule.between, @bitCast(n), std.math.maxInt(u32), subrule);
-}
-
-/// `(at-most n patt)`.
-fn specAtmost(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegFixarity(b, argv.len, 2);
-    const r = reserve(b, 4);
-    const n = try pegGetnat(b, argv[0]);
-    const subrule = try pegCompile1(b, argv[1]);
-    emit3(r, constants.PegRule.between, 0, @bitCast(n), subrule);
-}
-
-/// `(backmatch [tag])`, which matches the text of a tagged capture.
-fn specBackmatch(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    b.has_backref = true;
-    return specTag1(b, argv, constants.PegRule.backmatch);
-}
-
-/// `(between lo hi patt)`, which every other repetition special compiles to.
-fn specBetween(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegFixarity(b, argv.len, 3);
-    const r = reserve(b, 4);
-    const lo = try pegGetnat(b, argv[0]);
-    const hi = try pegGetnat(b, argv[1]);
-    const subrule = try pegCompile1(b, argv[2]);
-    emit3(r, constants.PegRule.between, @bitCast(lo), @bitCast(hi), subrule);
 }
 
 /// The two-rule branching specials, whose rule is `[rule, rule]` and whose
@@ -2102,13 +2058,176 @@ fn specCap1(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.
     emit2(r, op, rule, tag);
 }
 
-/// `(<- patt)`, `(capture patt)` and `(quote patt)`.
+/// `($ patt [tag])`.
 fn specCapture(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specCap1(b, argv, constants.PegRule.capture);
 }
 
-/// `(number patt [base [tag]])`, which scans the matched text as a number.
-fn specCaptureNumber(b: *Builder, argv: []const repr.Value) raise.Error!void {
+/// `($col [tag])`.
+fn specCol(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specTag1(b, argv, constants.PegRule.column);
+}
+
+/// `($const k [tag])`, which captures `k` without consuming text.
+fn specConst(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegArity(b, argv.len, 1, 2);
+    const r = reserve(b, 3);
+    const tag: u32 = if (argv.len == 2) try emitTag(b, argv[1]) else 0;
+    emit2(r, constants.PegRule.constant, emitConstant(b, argv[0]), tag);
+}
+
+/// `(rep n patt)`, and the `(n patt)` form a grammar writes with an integer
+/// at the head.
+fn specCount(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegFixarity(b, argv.len, 2);
+    const r = reserve(b, 4);
+    const n = try pegGetnat(b, argv[0]);
+    const subrule = try pegCompile1(b, argv[1]);
+    emit3(r, constants.PegRule.between, @bitCast(n), @bitCast(n), subrule);
+}
+
+/// `(cut sep patt)`.
+fn specCut(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specTworule(b, argv, constants.PegRule.til);
+}
+
+/// `(??)` and `(debug)`, which print the matcher's position and captures.
+fn specDebug(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegArity(b, argv.len, 0, 0);
+    const r = reserve(b, 1);
+    const empty = [_]u32{0};
+    emitRule(r, constants.PegRule.debug, 0, &empty);
+}
+
+/// `(drop! patt)`.
+fn specDrop(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specOnerule(b, argv, constants.PegRule.drop);
+}
+
+/// `(drop-tags! patt [tag])`.
+fn specDropTags(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specCap1(b, argv, constants.PegRule.unref);
+}
+
+/// `(drop-vals! patt)`.
+fn specDropVals(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specOnerule(b, argv, constants.PegRule.only_tags);
+}
+
+/// `(error [patt])`. With no argument the pattern is the empty match, so
+/// the error is raised wherever it is reached.
+fn specError(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    if (argv.len == 0) {
+        const r = reserve(b, 2);
+        const rule = try pegCompile1(b, wrap.fromNumber(0));
+        emit1(r, constants.PegRule.@"error", rule);
+        return;
+    }
+    return specOnerule(b, argv, constants.PegRule.@"error");
+}
+
+/// `(group! patt [tag])`.
+fn specGroup(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specCap1(b, argv, constants.PegRule.group);
+}
+
+/// `(if cond patt)`.
+fn specIf(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specBranch(b, argv, constants.PegRule.@"if");
+}
+
+/// `(if-not cond patt)`.
+fn specIfnot(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specBranch(b, argv, constants.PegRule.ifnot);
+}
+
+/// `(in window patt)`.
+fn specIn(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specTworule(b, argv, constants.PegRule.sub);
+}
+
+/// `($int-be width [tag])`.
+fn specIntBe(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specReadint(b, argv, 0x30);
+}
+
+/// `($int width [tag])`.
+fn specIntLe(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specReadint(b, argv, 0x10);
+}
+
+/// `(join! patt [tag])`.
+fn specJoin(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specCap1(b, argv, constants.PegRule.accumulate);
+}
+
+/// `(keep! patt fn [tag])`.
+fn specKeep(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specKeepImpl(b, argv, constants.PegRule.matchtime);
+}
+
+/// `(keep-each! patt fn [tag])`.
+fn specKeepEach(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specKeepImpl(b, argv, constants.PegRule.matchsplice);
+}
+
+/// The two `keep!` specials, which check that the second argument is
+/// something callable and put it in the constant table.
+fn specKeepImpl(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.Error!void {
+    try pegArity(b, argv.len, 2, 3);
+    const r = reserve(b, 4);
+    const subrule = try pegCompile1(b, argv[0]);
+    const fun = argv[1];
+    if (!repr.checkType(fun, repr.Tag.function) and
+        !repr.checkType(fun, repr.Tag.nfunction))
+    {
+        return pegPanicf(b, "expected function or nfunction, got %v", .{fun});
+    }
+    const tag: u32 = if (argv.len == 3) try emitTag(b, argv[2]) else 0;
+    const cindex = emitConstant(b, fun);
+    emit3(r, op, subrule, cindex, tag);
+}
+
+/// `($line [tag])`.
+fn specLine(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specTag1(b, argv, constants.PegRule.line);
+}
+
+/// `(max n patt)`.
+fn specMax(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegFixarity(b, argv.len, 2);
+    const r = reserve(b, 4);
+    const n = try pegGetnat(b, argv[0]);
+    const subrule = try pegCompile1(b, argv[1]);
+    emit3(r, constants.PegRule.between, 0, @bitCast(n), subrule);
+}
+
+/// `(min n patt)`.
+fn specMin(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegFixarity(b, argv.len, 2);
+    const r = reserve(b, 4);
+    const n = try pegGetnat(b, argv[0]);
+    const subrule = try pegCompile1(b, argv[1]);
+    emit3(r, constants.PegRule.between, @bitCast(n), std.math.maxInt(u32), subrule);
+}
+
+/// `(not patt)`.
+fn specNot(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    return specOnerule(b, argv, constants.PegRule.not);
+}
+
+/// `(nth! n patt [tag])`.
+fn specNth(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegArity(b, argv.len, 2, 3);
+    const r = reserve(b, 4);
+    const nth = try pegGetnat(b, argv[0]);
+    const rule = try pegCompile1(b, argv[1]);
+    const tag: u32 = if (argv.len == 3) try emitTag(b, argv[2]) else 0;
+    emit3(r, constants.PegRule.nth, @bitCast(nth), rule, tag);
+}
+
+/// `($num patt [base [tag]])`, which scans the matched text as a number.
+fn specNum(b: *Builder, argv: []const repr.Value) raise.Error!void {
     try pegArity(b, argv.len, 1, 3);
     const r = reserve(b, 4);
     var base: u32 = 0;
@@ -2124,138 +2243,6 @@ fn specCaptureNumber(b: *Builder, argv: []const repr.Value) raise.Error!void {
     emit3(r, constants.PegRule.capture_num, rule, base, tag);
 }
 
-/// `(+ patt ...)` and `(choice patt ...)`.
-fn specChoice(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specVariadic(b, argv, constants.PegRule.choice);
-}
-
-/// `(column [tag])`.
-fn specColumn(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specTag1(b, argv, constants.PegRule.column);
-}
-
-/// `(constant k [tag])`, which captures `k` without consuming text.
-fn specConstant(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegArity(b, argv.len, 1, 2);
-    const r = reserve(b, 3);
-    const tag: u32 = if (argv.len == 2) try emitTag(b, argv[1]) else 0;
-    emit2(r, constants.PegRule.constant, emitConstant(b, argv[0]), tag);
-}
-
-/// `(??)` and `(debug)`, which print the matcher's position and captures.
-fn specDebug(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegArity(b, argv.len, 0, 0);
-    const r = reserve(b, 1);
-    const empty = [_]u32{0};
-    emitRule(r, constants.PegRule.debug, 0, &empty);
-}
-
-/// `(drop patt)`.
-fn specDrop(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specOnerule(b, argv, constants.PegRule.drop);
-}
-
-/// `(error [patt])`. With no argument the pattern is the empty match, so
-/// the error is raised wherever it is reached.
-fn specError(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    if (argv.len == 0) {
-        const r = reserve(b, 2);
-        const rule = try pegCompile1(b, wrap.fromNumber(0));
-        emit1(r, constants.PegRule.@"error", rule);
-        return;
-    }
-    return specOnerule(b, argv, constants.PegRule.@"error");
-}
-
-/// `(group patt [tag])`.
-fn specGroup(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specCap1(b, argv, constants.PegRule.group);
-}
-
-/// `(if cond patt)`.
-fn specIf(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specBranch(b, argv, constants.PegRule.@"if");
-}
-
-/// `(if-not cond patt)`.
-fn specIfnot(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specBranch(b, argv, constants.PegRule.ifnot);
-}
-
-/// `(int-be width [tag])`.
-fn specIntBe(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specReadint(b, argv, 0x30);
-}
-
-/// `(int width [tag])`.
-fn specIntLe(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specReadint(b, argv, 0x10);
-}
-
-/// `(lenprefix n patt)`, where the first rule's capture is how many times the
-/// second runs.
-fn specLenprefix(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specBranch(b, argv, constants.PegRule.lenprefix);
-}
-
-/// `(line [tag])`.
-fn specLine(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specTag1(b, argv, constants.PegRule.line);
-}
-
-/// `(> n patt)` and `(look n patt)`, which match `patt` at an offset without
-/// consuming it.
-fn specLook(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegArity(b, argv.len, 1, 2);
-    const r = reserve(b, 3);
-    const rulearg: i32 = if (argv.len == 2) 1 else 0;
-    const offset: i32 = if (argv.len == 2) try pegGetinteger(b, argv[0]) else 0;
-    const subrule = try pegCompile1(b, argv[@intCast(rulearg)]);
-    emit2(r, constants.PegRule.look, @bitCast(offset), subrule);
-}
-
-/// `(cmt patt fn [tag])`.
-fn specMatchtime(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specMatchtimeImpl(b, argv, constants.PegRule.matchtime);
-}
-
-/// The two matchtime specials, which check that the second argument is
-/// something callable and put it in the constant table.
-fn specMatchtimeImpl(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.Error!void {
-    try pegArity(b, argv.len, 2, 3);
-    const r = reserve(b, 4);
-    const subrule = try pegCompile1(b, argv[0]);
-    const fun = argv[1];
-    if (!repr.checkType(fun, repr.Tag.function) and
-        !repr.checkType(fun, repr.Tag.nfunction))
-    {
-        return pegPanicf(b, "expected function or nfunction, got %v", .{fun});
-    }
-    const tag: u32 = if (argv.len == 3) try emitTag(b, argv[2]) else 0;
-    const cindex = emitConstant(b, fun);
-    emit3(r, op, subrule, cindex, tag);
-}
-
-/// `(cms patt fn [tag])`.
-fn specMatchtimeSplice(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specMatchtimeImpl(b, argv, constants.PegRule.matchsplice);
-}
-
-/// `(! patt)` and `(not patt)`.
-fn specNot(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specOnerule(b, argv, constants.PegRule.not);
-}
-
-/// `(nth n patt [tag])`.
-fn specNth(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegArity(b, argv.len, 2, 3);
-    const r = reserve(b, 4);
-    const nth = try pegGetnat(b, argv[0]);
-    const rule = try pegCompile1(b, argv[1]);
-    const tag: u32 = if (argv.len == 3) try emitTag(b, argv[2]) else 0;
-    emit3(r, constants.PegRule.nth, @bitCast(nth), rule, tag);
-}
-
 /// The specials whose rule is `[rule]`.
 fn specOnerule(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.Error!void {
     try pegFixarity(b, argv.len, 1);
@@ -2264,12 +2251,7 @@ fn specOnerule(b: *Builder, argv: []const repr.Value, op: constants.PegRule) rai
     emit1(r, op, rule);
 }
 
-/// `(only-tags patt)`.
-fn specOnlyTags(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specOnerule(b, argv, constants.PegRule.only_tags);
-}
-
-/// `(? patt)` and `(opt patt)`.
+/// `(opt patt)` and `(? patt)`.
 fn specOpt(b: *Builder, argv: []const repr.Value) raise.Error!void {
     try pegFixarity(b, argv.len, 1);
     const r = reserve(b, 4);
@@ -2277,8 +2259,19 @@ fn specOpt(b: *Builder, argv: []const repr.Value) raise.Error!void {
     emit3(r, constants.PegRule.between, 0, 1, subrule);
 }
 
-/// `($ [tag])` and `(position [tag])`.
-fn specPosition(b: *Builder, argv: []const repr.Value) raise.Error!void {
+/// `(peek [n] patt)` and `(> [n] patt)`, which match `patt` at an offset
+/// without consuming it.
+fn specPeek(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegArity(b, argv.len, 1, 2);
+    const r = reserve(b, 3);
+    const rulearg: i32 = if (argv.len == 2) 1 else 0;
+    const offset: i32 = if (argv.len == 2) try pegGetinteger(b, argv[0]) else 0;
+    const subrule = try pegCompile1(b, argv[@intCast(rulearg)]);
+    emit2(r, constants.PegRule.look, @bitCast(offset), subrule);
+}
+
+/// `($pos [tag])`.
+fn specPos(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specTag1(b, argv, constants.PegRule.position);
 }
 
@@ -2316,8 +2309,8 @@ fn specReadint(b: *Builder, argv: []const repr.Value, mask: u32) raise.Error!voi
     emit2(r, constants.PegRule.readint, mask | @as(u32, @bitCast(width)), tag);
 }
 
-/// `(-> tag)` and `(backref tag)`, which recapture a tagged capture.
-fn specReference(b: *Builder, argv: []const repr.Value) raise.Error!void {
+/// `($ref tag [tag])`, which captures a tagged capture again.
+fn specRecapture(b: *Builder, argv: []const repr.Value) raise.Error!void {
     try pegArity(b, argv.len, 1, 2);
     const r = reserve(b, 3);
     const search = try emitTag(b, argv[0]);
@@ -2326,14 +2319,27 @@ fn specReference(b: *Builder, argv: []const repr.Value) raise.Error!void {
     emit2(r, constants.PegRule.gettag, search, tag);
 }
 
-/// `(repeat n patt)`, and the `(n patt)` form a grammar writes with an integer
-/// at the head.
-fn specRepeat(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    try pegFixarity(b, argv.len, 2);
-    const r = reserve(b, 4);
-    const n = try pegGetnat(b, argv[0]);
-    const subrule = try pegCompile1(b, argv[1]);
-    emit3(r, constants.PegRule.between, @bitCast(n), @bitCast(n), subrule);
+/// `(ref [tag])`, which matches the text of a tagged capture.
+fn specRef(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    b.has_backref = true;
+    return specTag1(b, argv, constants.PegRule.backmatch);
+}
+
+/// `(rep n patt)`, `(rep min max patt)` and `(rep count patt)`. A literal
+/// integer is a count. Any other first argument is a pattern whose capture is
+/// the count, since an integer pattern captures nothing.
+fn specRep(b: *Builder, argv: []const repr.Value) raise.Error!void {
+    try pegArity(b, argv.len, 2, 3);
+    if (argv.len == 3) {
+        const r = reserve(b, 4);
+        const lo = try pegGetnat(b, argv[0]);
+        const hi = try pegGetnat(b, argv[1]);
+        const subrule = try pegCompile1(b, argv[2]);
+        emit3(r, constants.PegRule.between, @bitCast(lo), @bitCast(hi), subrule);
+        return;
+    }
+    if (args_core.checkint(argv[0])) return specCount(b, argv);
+    return specBranch(b, argv, constants.PegRule.lenprefix);
 }
 
 /// The two unbounded repetitions, which differ only in their lower bound.
@@ -2344,7 +2350,7 @@ fn specRepeater(b: *Builder, argv: []const repr.Value, min: u32) raise.Error!voi
     emit3(r, constants.PegRule.between, min, std.math.maxInt(u32), subrule);
 }
 
-/// `(/ patt subst)` and `(replace patt subst)`.
+/// `(replace! patt subst [tag])` and `(! patt subst [tag])`.
 fn specReplace(b: *Builder, argv: []const repr.Value) raise.Error!void {
     try pegArity(b, argv.len, 2, 3);
     const r = reserve(b, 4);
@@ -2354,8 +2360,8 @@ fn specReplace(b: *Builder, argv: []const repr.Value) raise.Error!void {
     emit3(r, constants.PegRule.replace, subrule, constant, tag);
 }
 
-/// `(* patt ...)` and `(sequence patt ...)`.
-fn specSequence(b: *Builder, argv: []const repr.Value) raise.Error!void {
+/// `(seq patt ...)`.
+fn specSeq(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specVariadic(b, argv, constants.PegRule.sequence);
 }
 
@@ -2379,11 +2385,6 @@ fn specSplit(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specTworule(b, argv, constants.PegRule.split);
 }
 
-/// `(sub window patt)`.
-fn specSub(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specTworule(b, argv, constants.PegRule.sub);
-}
-
 /// The specials whose rule is `[tag]`.
 fn specTag1(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.Error!void {
     try pegArity(b, argv.len, 0, 1);
@@ -2395,11 +2396,6 @@ fn specTag1(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.
 /// `(thru patt)`.
 fn specThru(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specOnerule(b, argv, constants.PegRule.thru);
-}
-
-/// `(til stop patt)`.
-fn specTil(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specTworule(b, argv, constants.PegRule.til);
 }
 
 /// `(to patt)`.
@@ -2425,11 +2421,6 @@ fn specUintBe(b: *Builder, argv: []const repr.Value) raise.Error!void {
 /// `(uint width [tag])`.
 fn specUintLe(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specReadint(b, argv, 0x0);
-}
-
-/// `(unref patt [tag])`.
-fn specUnref(b: *Builder, argv: []const repr.Value) raise.Error!void {
-    return specCap1(b, argv, constants.PegRule.unref);
 }
 
 /// The specials whose rule is `[len, rules...]`.

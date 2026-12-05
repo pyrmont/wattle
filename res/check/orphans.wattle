@@ -92,10 +92,10 @@
   (def out ![])
   (def lines (string/split "\n" text))
   (for i 0 (length lines)
-    (def m (peg/match `(* (any " ")
-                          "pub " (? (+ "inline " "noinline " "export " "extern "))
-                          (+ "const " "fn " "var " "threadlocal var ")
-                          (<- (some (+ :w "_"))))
+    (def m (peg/match `(seq (any " ")
+                            "pub " (? (alt "inline " "noinline " "export " "extern "))
+                            (alt "const " "fn " "var " "threadlocal var ")
+                            ($ (some (alt :w "_"))))
                       (lines i)))
     (when m (array/push! out [(first m) (inc i)])))
   out)
@@ -139,7 +139,7 @@
       (when (<= uses 1)
         (def namespace
           (and (= path "src/root.zig")
-               (peg/match `(* (any " ") "pub const " (some (+ :w "_")) " = @import(")
+               (peg/match `(seq (any " ") "pub const " (some (alt :w "_")) " = @import(")
                           ((string/split "\n" (sources path)) (dec line)))))
         (array/push! rows {:class (cond (surface-files path) "surface"
                                        namespace "namespace"

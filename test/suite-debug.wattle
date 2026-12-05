@@ -187,7 +187,7 @@
 ; `-Dpeg=false` build has no `peg/find` to compile against. A matrix entry
 ; running `zig build test -Dpeg=false` is what found that.
 (compwhen (dyn 'peg/find)
-  (assert (peg/find '(* "  in string/find [" (some (if-not "]" 1)) "] on line " (some :d) "\n")
+  (assert (peg/find '(seq "  in string/find [" (some (if-not "]" 1)) "] on line " (some :d) "\n")
                     cf-trace)
           "a registered nfunction reports a line and no column"))
 

@@ -5,6 +5,14 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Rename the PEG operators by what they do to the captures. An operator
+  without a marker only matches, a `$` prefix adds a value to the result, and
+  a `!` suffix changes the captures its pattern produced. `rep` takes one
+  count, two counts or a pattern that captures the count. The old names are
+  refused, so `'` inside a PEG no longer captures and `%` is no longer an
+  alias of `join!`. `!` replaces `/` as the alias of `replace!`. A marshalled
+  PEG reads as before.
+
 ## 0.4.0 (2026-11-15)
 
 - Require Zig 0.17.1.

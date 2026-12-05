@@ -199,7 +199,7 @@
 ; the cheapest nfunction that calls back into Janet, so this region needs the
 ; matcher and is compiled out of a build without it.
 (compwhen (dyn 'peg/match)
-  (def fp (fiber/new (fn [] (peg/match `(/ '1 ~(fn [_] (error :grammar))) "abc")) :ei))
+  (def fp (fiber/new (fn [] (peg/match `(! ($ 1) ~(fn [_] (error :grammar))) "abc")) :ei))
   (assert (= :grammar (resume fp)) "error from a peg callback reaches the fiber")
   (assert (= :error (fiber/status fp)) "error from a peg callback is an error"))
 

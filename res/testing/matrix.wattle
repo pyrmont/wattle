@@ -126,8 +126,8 @@
   (def help-text ((tools/sh "zig build -h" :timeout 120) :out))
   (def known !{})
   (each line (string/split "\n" help-text)
-    (when-let [flag (peg/match `(sequence (some (set " \t"))
-                                          (capture (sequence "-D" (some (choice :w "-")))))
+    (when-let [flag (peg/match `(seq (some (set " \t"))
+                                     ($ (seq "-D" (some (alt :w "-")))))
                                line)]
       (put! known (first flag) true)))
   (if (empty? known)

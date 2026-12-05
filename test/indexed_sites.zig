@@ -402,24 +402,24 @@ fn aPegSpliceReadsAnIndexedAbstract() void {
         \\; oracle built that way moves whenever the subject does.
         \\(check "a cms splicing an abstract in runs of two"
         \\       (deep= ![:p :q :r]
-        \\              (peg/match `(cms "a" ~(fn [& _] (sites/held 2 :p :q :r))) "a")))
+        \\              (peg/match `(keep-each! "a" ~(fn [& _] (sites/held 2 :p :q :r))) "a")))
         \\(check "runs of one reach the same captures"
         \\       (deep= ![:p :q :r]
-        \\              (peg/match `(cms "a" ~(fn [& _] (sites/held 1 :p :q :r))) "a")))
+        \\              (peg/match `(keep-each! "a" ~(fn [& _] (sites/held 1 :p :q :r))) "a")))
         \\(check "and a tuple still reaches them too"
         \\       (deep= ![:p :q :r]
-        \\              (peg/match `(cms "a" ~(fn [& _] [:p :q :r])) "a")))
+        \\              (peg/match `(keep-each! "a" ~(fn [& _] [:p :q :r])) "a")))
         \\(check "an empty abstract splices nothing"
-        \\       (deep= ![] (peg/match `(cms "a" ~(fn [& _] (sites/held 1))) "a")))
+        \\       (deep= ![] (peg/match `(keep-each! "a" ~(fn [& _] (sites/held 1))) "a")))
         \\; A value that is not indexed is one capture, which is the arm the
         \\; conversion leaves alone.
         \\(check "a value that is not indexed is a single capture"
-        \\       (deep= ![:solo] (peg/match `(cms "a" ~(fn [& _] :solo)) "a")))
+        \\       (deep= ![:solo] (peg/match `(keep-each! "a" ~(fn [& _] :solo)) "a")))
         \\; Enough elements to grow the capture array part way through, which is
         \\; what a borrowed run would not survive.
         \\(check "a splice long enough to grow the captures"
         \\       (deep= ![1 2 3 4 5 6 7 8]
-        \\              (peg/match `(cms "a" ~(fn [& _] (sites/held 2 1 2 3 4 5 6 7 8))) "a")))
+        \\              (peg/match `(keep-each! "a" ~(fn [& _] (sites/held 2 1 2 3 4 5 6 7 8))) "a")))
         \\failures
     ;
     expect(core_env.dostring(env, source, "indexed-sites-test", &out) == 0);

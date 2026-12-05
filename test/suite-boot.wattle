@@ -961,11 +961,11 @@
 ; scan is a PEG, so a build without peg leaves it out.
 (compwhen (dyn 'peg/match)
   (def reference-scan
-    (let [word '(+ (range "az" "AZ" "09") (set "-_?!<>=/+%$&*"))]
-      `(any (+ (* "`" (any (if-not "`" 1)) "`")
-               (* (some ~word) (any (* "^" (some ~word))))
-               (* "^" (<- (* (opt ".") (some ~word) (any (* "." (some ~word))))))
-               1))))
+    (let [word '(alt (range "az" "AZ" "09") (set "-_?!<>=/+%$&*"))]
+      `(any (alt (seq "`" (any (if-not "`" 1)) "`")
+                 (seq (some ~word) (any (seq "^" (some ~word))))
+                 (seq "^" ($ (seq (opt ".") (some ~word) (any (seq "." (some ~word))))))
+                 1))))
   (def dangling ![])
 
   ; A docstring may name a binding that a reduced configuration leaves out: the

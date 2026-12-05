@@ -214,7 +214,7 @@ fn padded(offset: usize, size: usize) usize {
 }
 
 fn theHeaderBytecodeAndConstantsShareOneAllocation() void {
-    const p = compiled("'(* (<- \"ab\") (constant 7))");
+    const p = compiled("'(seq ($ \"ab\") ($const 7))");
     const mem = @intFromPtr(p);
     const bytecode_start = padded(@sizeOf(peg.Peg), @sizeOf(u32));
     const constants_start =
@@ -260,112 +260,108 @@ fn everySpecialEmitsItsInstruction() void {
     // The offset is signed and rides in the word as its two's complement.
     bytecodeIs("'(> -2 \"a\")", &.{ op(constants.PegRule.look), 0xFFFFFFFE, 3, op(constants.PegRule.literal), 1, 0x61 });
     // One argument means an offset of zero.
-    bytecodeIs("'(look \"a\")", &.{ op(constants.PegRule.look), 0, 3, op(constants.PegRule.literal), 1, 0x61 });
+    bytecodeIs("'(peek \"a\")", &.{ op(constants.PegRule.look), 0, 3, op(constants.PegRule.literal), 1, 0x61 });
 
     // A variadic rule reserves its operand slots before compiling into them.
-    bytecodeIs("'(+ 1 2)", &.{ op(constants.PegRule.choice), 2, 4, 6, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(* 1 2)", &.{ op(constants.PegRule.sequence), 2, 4, 6, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(+)", &.{ op(constants.PegRule.choice), 0 });
-    bytecodeIs("'(*)", &.{ op(constants.PegRule.sequence), 0 });
+    bytecodeIs("'(alt 1 2)", &.{ op(constants.PegRule.choice), 2, 4, 6, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
+    bytecodeIs("'(seq 1 2)", &.{ op(constants.PegRule.sequence), 2, 4, 6, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
+    bytecodeIs("'(alt)", &.{ op(constants.PegRule.choice), 0 });
+    bytecodeIs("'(seq)", &.{ op(constants.PegRule.sequence), 0 });
 
     bytecodeIs("'(if 1 2)", &.{ op(constants.PegRule.@"if"), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
     bytecodeIs("'(if-not 1 2)", &.{ op(constants.PegRule.ifnot), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(lenprefix 1 2)", &.{ op(constants.PegRule.lenprefix), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(! 1)", &.{ op(constants.PegRule.not), 2, op(constants.PegRule.nchar), 1 });
+    // A first argument other than an integer is the pattern that captures the
+    // count.
+    bytecodeIs("'(rep \"a\" 2)", &.{ op(constants.PegRule.lenprefix), 3, 6, op(constants.PegRule.literal), 1, 0x61, op(constants.PegRule.nchar), 2 });
+    bytecodeIs("'(not 1)", &.{ op(constants.PegRule.not), 2, op(constants.PegRule.nchar), 1 });
 
     // Every repetition is one `RULE_BETWEEN` with different bounds.
     const max = std.math.maxInt(u32);
-    bytecodeIs("'(between 2 4 1)", &.{ op(constants.PegRule.between), 2, 4, 4, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(rep 2 4 1)", &.{ op(constants.PegRule.between), 2, 4, 4, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(some 1)", &.{ op(constants.PegRule.between), 1, max, 4, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(any 1)", &.{ op(constants.PegRule.between), 0, max, 4, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(at-least 3 1)", &.{ op(constants.PegRule.between), 3, max, 4, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(at-most 3 1)", &.{ op(constants.PegRule.between), 0, 3, 4, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(min 3 1)", &.{ op(constants.PegRule.between), 3, max, 4, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(max 3 1)", &.{ op(constants.PegRule.between), 0, 3, 4, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(? 1)", &.{ op(constants.PegRule.between), 0, 1, 4, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(repeat 3 1)", &.{ op(constants.PegRule.between), 3, 3, 4, op(constants.PegRule.nchar), 1 });
-    // A leading integer is `repeat` spelled without the word.
+    bytecodeIs("'(rep 3 1)", &.{ op(constants.PegRule.between), 3, 3, 4, op(constants.PegRule.nchar), 1 });
+    // A leading integer is `rep` spelled without the word.
     bytecodeIs("'(3 1)", &.{ op(constants.PegRule.between), 3, 3, 4, op(constants.PegRule.nchar), 1 });
 
-    bytecodeIs("'(<- 1)", &.{ op(constants.PegRule.capture), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(% 1)", &.{ op(constants.PegRule.accumulate), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(group 1)", &.{ op(constants.PegRule.group), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(unref 1)", &.{ op(constants.PegRule.unref), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(drop 1)", &.{ op(constants.PegRule.drop), 2, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(only-tags 1)", &.{ op(constants.PegRule.only_tags), 2, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($ 1)", &.{ op(constants.PegRule.capture), 3, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(join! 1)", &.{ op(constants.PegRule.accumulate), 3, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(group! 1)", &.{ op(constants.PegRule.group), 3, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(drop-tags! 1)", &.{ op(constants.PegRule.unref), 3, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(drop! 1)", &.{ op(constants.PegRule.drop), 2, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(drop-vals! 1)", &.{ op(constants.PegRule.only_tags), 2, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(to 1)", &.{ op(constants.PegRule.to), 2, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(thru 1)", &.{ op(constants.PegRule.thru), 2, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(error 1)", &.{ op(constants.PegRule.@"error"), 2, op(constants.PegRule.nchar), 1 });
     // `(error)` with no argument errors on the empty match.
     bytecodeIs("'(error)", &.{ op(constants.PegRule.@"error"), 2, op(constants.PegRule.nchar), 0 });
 
-    bytecodeIs("'($)", &.{ op(constants.PegRule.position), 0 });
-    bytecodeIs("'(line)", &.{ op(constants.PegRule.line), 0 });
-    bytecodeIs("'(column)", &.{ op(constants.PegRule.column), 0 });
-    bytecodeIs("'(backmatch)", &.{ op(constants.PegRule.backmatch), 0 });
+    bytecodeIs("'($pos)", &.{ op(constants.PegRule.position), 0 });
+    bytecodeIs("'($line)", &.{ op(constants.PegRule.line), 0 });
+    bytecodeIs("'($col)", &.{ op(constants.PegRule.column), 0 });
+    bytecodeIs("'(ref)", &.{ op(constants.PegRule.backmatch), 0 });
     bytecodeIs("'(??)", &.{op(constants.PegRule.debug)});
-    bytecodeIs("'(argument 2)", &.{ op(constants.PegRule.argument), 2, 0 });
-    bytecodeIs("'(constant :x)", &.{ op(constants.PegRule.constant), 0, 0 });
-    bytecodeIs("'(nth 2 1)", &.{ op(constants.PegRule.nth), 2, 4, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(number 1)", &.{ op(constants.PegRule.capture_num), 4, 0, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(number 1 16)", &.{ op(constants.PegRule.capture_num), 4, 16, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(number 1 nil)", &.{ op(constants.PegRule.capture_num), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($arg 2)", &.{ op(constants.PegRule.argument), 2, 0 });
+    bytecodeIs("'($const :x)", &.{ op(constants.PegRule.constant), 0, 0 });
+    bytecodeIs("'(nth! 2 1)", &.{ op(constants.PegRule.nth), 2, 4, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($num 1)", &.{ op(constants.PegRule.capture_num), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($num 1 16)", &.{ op(constants.PegRule.capture_num), 4, 16, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($num 1 nil)", &.{ op(constants.PegRule.capture_num), 4, 0, 0, op(constants.PegRule.nchar), 1 });
 
-    bytecodeIs("'(sub 1 2)", &.{ op(constants.PegRule.sub), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(til 1 2)", &.{ op(constants.PegRule.til), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
+    bytecodeIs("'(in 1 2)", &.{ op(constants.PegRule.sub), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
+    bytecodeIs("'(cut 1 2)", &.{ op(constants.PegRule.til), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
     bytecodeIs("'(split 1 2)", &.{ op(constants.PegRule.split), 3, 5, op(constants.PegRule.nchar), 1, op(constants.PegRule.nchar), 2 });
-    bytecodeIs("'(/ 1 :x)", &.{ op(constants.PegRule.replace), 4, 0, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("`(cmt 1 ~identity)", &.{ op(constants.PegRule.matchtime), 4, 0, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("`(cms 1 ~identity)", &.{ op(constants.PegRule.matchsplice), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(! 1 :x)", &.{ op(constants.PegRule.replace), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("`(keep! 1 ~identity)", &.{ op(constants.PegRule.matchtime), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("`(keep-each! 1 ~identity)", &.{ op(constants.PegRule.matchsplice), 4, 0, 0, op(constants.PegRule.nchar), 1 });
 
     // The width and the two flag bits share one operand word.
-    bytecodeIs("'(uint 4)", &.{ op(constants.PegRule.readint), 0x04, 0 });
-    bytecodeIs("'(int 4)", &.{ op(constants.PegRule.readint), 0x14, 0 });
-    bytecodeIs("'(uint-be 4)", &.{ op(constants.PegRule.readint), 0x24, 0 });
-    bytecodeIs("'(int-be 4)", &.{ op(constants.PegRule.readint), 0x34, 0 });
+    bytecodeIs("'($uint 4)", &.{ op(constants.PegRule.readint), 0x04, 0 });
+    bytecodeIs("'($int 4)", &.{ op(constants.PegRule.readint), 0x14, 0 });
+    bytecodeIs("'($uint-be 4)", &.{ op(constants.PegRule.readint), 0x24, 0 });
+    bytecodeIs("'($int-be 4)", &.{ op(constants.PegRule.readint), 0x34, 0 });
 
-    // Every alias emits what the symbol it aliases emits.
-    bytecodeIs("'(not 1)", &.{ op(constants.PegRule.not), 2, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(quote 1)", &.{ op(constants.PegRule.capture), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(capture 1)", &.{ op(constants.PegRule.capture), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(accumulate 1)", &.{ op(constants.PegRule.accumulate), 3, 0, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(choice 1)", &.{ op(constants.PegRule.choice), 1, 3, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(sequence 1)", &.{ op(constants.PegRule.sequence), 1, 3, op(constants.PegRule.nchar), 1 });
+    // Every alias emits what the name it aliases emits.
+    bytecodeIs("'(join! 1)", &.{ op(constants.PegRule.accumulate), 3, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(replace! 1 :x)", &.{ op(constants.PegRule.replace), 4, 0, 0, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(opt 1)", &.{ op(constants.PegRule.between), 0, 1, 4, op(constants.PegRule.nchar), 1 });
-    bytecodeIs("'(position)", &.{ op(constants.PegRule.position), 0 });
     bytecodeIs("'(debug)", &.{op(constants.PegRule.debug)});
 }
 
 /// Tags are numbered from one, because zero is the "no tag" sentinel, and the
-/// same keyword reuses its number. `(-> :t)` and `(backmatch :t)` are also the
+/// same keyword reuses its number. `($ref :t)` and `(ref :t)` are also the
 /// only two specials that set `has_backref`, which is what makes the matcher
 /// maintain the third capture stack at all.
 fn tagsAreNumberedAndBackrefsAreFlagged() void {
-    bytecodeIs("'(<- 1 :a)", &.{ op(constants.PegRule.capture), 3, 1, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($ 1 :a)", &.{ op(constants.PegRule.capture), 3, 1, op(constants.PegRule.nchar), 1 });
     // The third capture is the first one again, same tuple and same grammar,
     // so it is cached rather than emitted, and its tag is reused too.
-    bytecodeIs("'(* (<- 1 :a) (<- 1 :b) (<- 1 :a))", &.{
+    bytecodeIs("'(seq ($ 1 :a) ($ 1 :b) ($ 1 :a))", &.{
         op(constants.PegRule.sequence), 3, 5, 10,                          5,
         op(constants.PegRule.capture),  8, 1, op(constants.PegRule.nchar), 1,
         op(constants.PegRule.capture),  8, 2,
     });
 
     expect(compiled("\"a\"").has_backref == false);
-    expect(compiled("'(<- 1 :a)").has_backref == false);
-    expect(compiled("'(-> :a)").has_backref == true);
-    expect(compiled("'(backmatch :a)").has_backref == true);
-    expect(compiled("'(backref :a)").has_backref == true);
-    // `unref` names a tag without needing the tagged stack.
-    expect(compiled("'(unref 1 :a)").has_backref == false);
+    expect(compiled("'($ 1 :a)").has_backref == false);
+    expect(compiled("'($ref :a)").has_backref == true);
+    expect(compiled("'(ref :a)").has_backref == true);
+    // `drop-tags!` names a tag without needing the tagged stack.
+    expect(compiled("'(drop-tags! 1 :a)").has_backref == false);
 }
 
 /// A pattern already compiled in this grammar is reused rather than emitted
 /// twice, which is what makes a recursive grammar terminate. A tuple is cached
-/// only in the grammar it was seen in, because `(+ :a :b)` means different
+/// only in the grammar it was seen in, because `(alt :a :b)` means different
 /// things under different bindings; anything else goes to the root table.
 fn theCompilerCachesRules() void {
     // Two references to the same primitive share one rule.
-    bytecodeIs("'(* 1 1)", &.{ op(constants.PegRule.sequence), 2, 4, 4, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'(seq 1 1)", &.{ op(constants.PegRule.sequence), 2, 4, 4, op(constants.PegRule.nchar), 1 });
     // A recursive grammar refers back to a rule still being built.
-    bytecodeIs("'{:main (* \"a\" (? :main))}", &.{
+    bytecodeIs("'{:main (seq \"a\" (? :main))}", &.{
         op(constants.PegRule.sequence), 2, 4,    7,
         op(constants.PegRule.literal),  1, 0x61, op(constants.PegRule.between),
         0,                              1, 0,
@@ -373,7 +369,7 @@ fn theCompilerCachesRules() void {
 }
 
 /// Every one of these renders through `pegPanic`, which prints the form being
-/// compiled and then the message. There is no exception: all fifty-seven
+/// compiled and then the message. There is no exception: all forty-eight
 /// specials check their arity the same way, so every grammar error names the
 /// form that caused it.
 fn grammarErrorsNameTheForm() void {
@@ -385,9 +381,9 @@ fn grammarErrorsNameTheForm() void {
     expect(grammarError("!{:notmain 1}").endsWith(", grammar requires :main rule"));
     expect(grammarError("print").endsWith(", unexpected peg source"));
 
-    expect(grammarError("'(! 1 2)").endsWith(", expected 1 argument, got 2"));
-    expect(grammarError("'(sub 1)").endsWith(", expected 2 arguments, got 1"));
-    expect(grammarError("'(nth 1)").endsWith(", arity mismatch, expected at least 2, got 1"));
+    expect(grammarError("'(not 1 2)").endsWith(", expected 1 argument, got 2"));
+    expect(grammarError("'(in 1)").endsWith(", expected 2 arguments, got 1"));
+    expect(grammarError("'(nth! 1)").endsWith(", arity mismatch, expected at least 2, got 1"));
     expect(grammarError("'(?? 1)").endsWith(", arity mismatch, expected at most 0, got 1"));
 
     expect(grammarError("'(set 1)").endsWith(", expected string for character set"));
@@ -395,25 +391,28 @@ fn grammarErrorsNameTheForm() void {
     expect(grammarError("'(range \"abc\")").endsWith(", expected string to have length 2, got \"abc\""));
     expect(grammarError("'(range \"ba\")").endsWith(", range \"ba\" is empty"));
     expect(grammarError("'(> \"x\" 1)").endsWith(", expected integer, got \"x\""));
-    expect(grammarError("'(repeat -1 1)").endsWith(", expected non-negative integer, got -1"));
+    expect(grammarError("'(rep -1 1)").endsWith(", expected non-negative integer, got -1"));
+    expect(grammarError("'(rep 1)").endsWith(", arity mismatch, expected at least 2, got 1"));
+    expect(grammarError("'(rep 1 2 3 4)").endsWith(", arity mismatch, expected at most 3, got 4"));
+    expect(grammarError("'(rep 1 :x 1)").endsWith(", expected integer, got :x"));
     expect(grammarError("'(-1 1)").endsWith(", expected non-negative integer, got -1"));
-    expect(grammarError("'(<- 1 \"a\")").endsWith(", expected keyword for capture tag, got \"a\""));
-    expect(grammarError("'(number 1 40)").endsWith(", expected integer between 2 and 36, got 40"));
-    expect(grammarError("'(number 1 2.5)").endsWith(", expected integer between 2 and 36, got 2.5"));
-    expect(grammarError("'(cmt 1 2)").endsWith(", expected function or nfunction, got 2"));
-    expect(grammarError("'(uint " ++ max_readint_width_text ++ "1)")
+    expect(grammarError("'($ 1 \"a\")").endsWith(", expected keyword for capture tag, got \"a\""));
+    expect(grammarError("'($num 1 40)").endsWith(", expected integer between 2 and 36, got 40"));
+    expect(grammarError("'($num 1 2.5)").endsWith(", expected integer between 2 and 36, got 2.5"));
+    expect(grammarError("'(keep! 1 2)").endsWith(", expected function or nfunction, got 2"));
+    expect(grammarError("'($uint " ++ max_readint_width_text ++ "1)")
         .endsWith(", width must be between 0 and " ++ max_readint_width_text ++
         ", got " ++ max_readint_width_text ++ "1"));
 
     // Two hundred and fifty-five tags fit in the byte the tag stack uses; the
     // two hundred and fifty-sixth does not.
-    expect(grammarError("(tuple '* |(map (fn [i] `(<- 1 ~(keyword \"t\" i))) (range 256)))")
+    expect(grammarError("(tuple 'seq |(map (fn [i] `($ 1 ~(keyword \"t\" i))) (range 256)))")
         .endsWith(", too many tags - up to 255 tags are supported per peg"));
 
-    // `(constant)` is spelled out whole rather than left to `endsWith`,
+    // `($const)` is spelled out whole rather than left to `endsWith`,
     // because the prefix naming the form is what this case is about.
-    expect(grammarError("'(constant)")
-        .says("grammar error in (constant), arity mismatch, expected at least 1, got 0"));
+    expect(grammarError("'($const)")
+        .says("grammar error in ($const), arity mismatch, expected at least 1, got 0"));
 }
 
 /// The `[status message]` pair a `(protect ...)` produced.
@@ -451,7 +450,7 @@ fn theCompilerBoundsBothOfItsRecursions() void {
     // real recursion through `pegCompile1`.
     const nested = protectedResult(evaluate(
         \\(do (var p 1)
-        \\    (loop [_ :range [0 1100]] (set p `(! ~p)))
+        \\    (loop [_ :range [0 1100]] (set p `(not ~p)))
         \\    (protect (peg/compile p)))
     ));
     expect(!nested.ok);
@@ -468,7 +467,7 @@ fn theCompilerBoundsBothOfItsRecursions() void {
     // recursion guard, which a wasm build lowers.
     const just_inside = protectedResult(evaluate(std.fmt.comptimePrint(
         \\(do (var p 1)
-        \\    (loop [_ :range [0 {d}]] (set p `(! ~p)))
+        \\    (loop [_ :range [0 {d}]] (set p `(not ~p)))
         \\    (protect (peg/compile p)))
     , .{config.recursion_guard - 2})));
     expect(just_inside.ok);
@@ -607,7 +606,7 @@ fn anEmptyProgramIsRefused() void {
     });
 }
 
-/// `(argument n)` takes a non-negative index from the compiler; crafted
+/// `($arg n)` takes a non-negative index from the compiler; crafted
 /// bytecode need not, so the matcher tests both ends of the range and gives
 /// nil outside it, which is what an index past the end already gave.
 ///
@@ -693,7 +692,7 @@ fn aLiteralLengthCannotWrapItsWordCount() void {
 /// compares. All four specials round-trip; the compiler's own output is not
 /// bytecode the verifier gets to refuse.
 fn everyReadintPegSurvivesARoundTrip() raise.Error!void {
-    for ([_][]const u8{ "'(uint 4)", "'(int 4)", "'(uint-be 4)", "'(int-be 4)" }) |pattern| {
+    for ([_][]const u8{ "'($uint 4)", "'($int 4)", "'($uint-be 4)", "'($int-be 4)" }) |pattern| {
         const p = compiled(pattern);
         const buffer = buffers.new(32);
         _ = keep(wrap.fromBuffer(buffer));
@@ -828,7 +827,7 @@ fn everyVerifierArmBoundsItsOperands() void {
 /// way, the guard counting frames without knowing how large one is.
 fn theMatcherReachesItsRecursionGuard() raise.Error!void {
     const deep = protectedResult(evaluate(
-        \\(protect (peg/match (peg/compile '{:main (+ (* "a" :main) 0)})
+        \\(protect (peg/match (peg/compile '{:main (alt (seq "a" :main) 0)})
         \\                    (string/repeat "a" 100000)))
     ));
     expect(!deep.ok);
@@ -837,7 +836,7 @@ fn theMatcherReachesItsRecursionGuard() raise.Error!void {
     // A subject short enough to fit inside the budget still matches, which is
     // what makes the refusal above the guard rather than the grammar.
     const shallow = protectedResult(evaluate(
-        \\(protect (peg/match (peg/compile '{:main (+ (* "a" :main) 0)})
+        \\(protect (peg/match (peg/compile '{:main (alt (seq "a" :main) 0)})
         \\                    (string/repeat "a" 100)))
     ));
     expect(shallow.ok);

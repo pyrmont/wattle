@@ -49,42 +49,42 @@
 ; Janet's `:w` is alphanumeric and does not include the underscore, so `\w` is
 ; spelled out.  Every pattern here is one of Python's, translated rather than
 ; redesigned: this tool's output is the oracle for its own port.
-(def- word `(choice :w "_"))
+(def- word `(alt :w "_"))
 
 (def- fn-peg
   (peg/compile
-    `(sequence (capture (any (set " \t")))
-               (opt (sequence "pub" :s+))
-               (opt (sequence "export" :s+))
-               (opt (sequence "inline" :s+))
-               "fn" :s+
-               (capture (some ~word))
-               :s* "(")))
+    `(seq ($ (any (set " \t")))
+          (opt (seq "pub" :s+))
+          (opt (seq "export" :s+))
+          (opt (seq "inline" :s+))
+          "fn" :s+
+          ($ (some ~word))
+          :s* "(")))
 
 ; `@export(&IDENT, .{ .name = "SYM"` -- IDENT may be dotted.
 (def- export-named-peg
   (peg/compile
-    `(any (choice
-            (sequence "@export(" :s* "&"
-                      (capture (some (choice ~word ".")))
-                      :s* "," :s* ".{" :s* ".name" :s* "=" :s* "\""
-                      (capture (some ~word)) "\"")
+    `(any (alt
+            (seq "@export(" :s* "&"
+                 ($ (some (alt ~word ".")))
+                 :s* "," :s* ".{" :s* ".name" :s* "=" :s* "\""
+                 ($ (some ~word)) "\"")
             1))))
 
 ; `const NAME = raise.SOMETHING(...` up to the end of the line.
 (def- raise-bind-peg
   (peg/compile
-    `(any (choice
-            (sequence "const" :s+ (capture (some ~word)) :s* "=" :s*
-                      (capture (sequence "raise." (some ~word) "(" (any (if-not "\n" 1)))))
+    `(any (alt
+            (seq "const" :s+ ($ (some ~word)) :s* "=" :s*
+                 ($ (seq "raise." (some ~word) "(" (any (if-not "\n" 1)))))
             1))))
 
 ; `const NAME = <anything up to a semicolon>;`
 (def- const-peg
   (peg/compile
-    `(any (choice
-            (sequence "const" :s+ (capture (some ~word)) :s* "=" :s*
-                      (capture (any (if-not (set ";\n") 1))) ";")
+    `(any (alt
+            (seq "const" :s+ ($ (some ~word)) :s* "=" :s*
+                 ($ (any (if-not (set ";\n") 1))) ";")
             1))))
 
 ; A PEG built from a symbol name is compiled on every call unless it is kept,
@@ -105,7 +105,7 @@
   [text sym]
   (and (string/find sym text)
        (truthy? (peg/find (cached :word sym
-                                  (fn [] `(sequence (not (look -1 (choice ~word ".")))
+                                  (fn [] `(seq (not (peek -1 (alt ~word ".")))
                                               ~sym (not ~word))))
                           text))))
 
@@ -119,15 +119,15 @@
        (truthy?
          (peg/find (if dotted
                      (cached :dotted sym
-                             (fn [] `(sequence (not (look -1 ~word)) (opt ".") ~sym :s* "(")))
+                             (fn [] `(seq (not (peek -1 ~word)) (opt ".") ~sym :s* "(")))
                      (cached :bare sym
-                             (fn [] `(sequence (not (look -1 (choice ~word "."))) ~sym :s* "("))))
+                             (fn [] `(seq (not (peek -1 (alt ~word "."))) ~sym :s* "("))))
                    text))))
 
 (defn- calls-c? [text sym]
   (and (string/find (string "c." sym) text)
        (truthy? (peg/find (cached :c sym
-                                  (fn [] `(sequence (not (look -1 ~word)) "c." ~sym :s* "(")))
+                                  (fn [] `(seq (not (peek -1 ~word)) "c." ~sym :s* "(")))
                           text))))
 
 (defn- functions
@@ -225,21 +225,21 @@
     (def target !{})                   ; capi entry point -> the impl name it calls
     (var prev nil)
     (each line (string/split "\n" capi)
-      (when-let [m (peg/match `(sequence "pub fn " (capture (some (choice :w "_"))) "(") line)]
+      (when-let [m (peg/match `(seq "pub fn " ($ (some (alt :w "_"))) "(") line)]
         (set prev (first m)))
-      (when-let [m (peg/match `(sequence (any (choice " " "\t")) (opt "return ") "impl." (some (choice :w "_")) "." (capture (some (choice :w "_"))) "(") line)]
+      (when-let [m (peg/match `(seq (any (alt " " "\t")) (opt "return ") "impl." (some (alt :w "_")) "." ($ (some (alt :w "_"))) "(") line)]
         (when prev (put! target prev (first m)) (set prev nil))))
     (each line (string/split "\n" capi)
       ; Two spellings, because `capi.zig` has two. An entry point declared in
       ; that file is `@export(&entry, .{ .name = "sym" })`; a target exported
       ; directly states its signature in the same call, as
       ; `publish("sym", &impl.mod.fn, fn (...) ...)`.
-      (def m (or (peg/match `(sequence (thru "@export(&") (capture (some (choice :w "_" "." "(" ")")))
-                                       (thru ".name = \"") (capture (some (choice :w "_")))) line)
-                 (when-let [p (peg/match `(sequence (thru "publish")
-                                                    (any (choice "Hidden"))
-                                                    "(\"" (capture (some (choice :w "_"))) "\"" :s* "," :s* "&"
-                                                    (capture (some (choice :w "_" "." "(" ")")))) line)]
+      (def m (or (peg/match `(seq (thru "@export(&") ($ (some (alt :w "_" "." "(" ")")))
+                                  (thru ".name = \"") ($ (some (alt :w "_")))) line)
+                 (when-let [p (peg/match `(seq (thru "publish")
+                                               (any (alt "Hidden"))
+                                               "(\"" ($ (some (alt :w "_"))) "\"" :s* "," :s* "&"
+                                               ($ (some (alt :w "_" "." "(" ")")))) line)]
                    [(p 1) (p 0)])))
       (when m
         (def [ref sym] m)
@@ -284,7 +284,7 @@
     (when (nil? (get defines-cache key))
       (put! defines-cache key
            (truthy? (peg/find (cached :export sym
-                                      (fn [] `(sequence "export fn " ~sym :s* "(")))
+                                      (fn [] `(seq "export fn " ~sym :s* "(")))
                               (sources path)))))
     (get defines-cache key))
 

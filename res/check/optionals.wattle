@@ -66,8 +66,8 @@
 (def list-path "res/check/optionals.txt")
 
 (def receiver-peg
-  `{:name (some (+ :w "_"))
-    :path (* :name (any (* "." :name)))
+  `{:name (some (alt :w "_"))
+    :path (seq :name (any (seq "." :name)))
     :main :path})
 
 (defn- unwrap-sites [body]
@@ -137,7 +137,7 @@
       (def close (string/find ")" body open))
       (when (and close (= (chr "|") (get body (+ close 2))))
         (def path (string/slice body open close))
-        (when (peg/match `(* ~receiver-peg -1) path) (put! seen path true)))))
+        (when (peg/match `(seq ~receiver-peg -1) path) (put! seen path true)))))
   seen)
 
 (defn- locals-initialised-null [body]
@@ -152,7 +152,7 @@
   (each i (string/find-all "var " body)
     (def eol (or (string/find "\n" body i) (length body)))
     (def decl (string/trim (string/slice body i eol)))
-    (def m (peg/match `(* "var " (<- (some (+ :w "_"))) ": ?" (some (if-not "=" 1)) "= null;" -1) decl))
+    (def m (peg/match `(seq "var " ($ (some (alt :w "_"))) ": ?" (some (if-not "=" 1)) "= null;" -1) decl))
     (when m (put! seen (first m) true)))
   seen)
 
@@ -162,8 +162,8 @@
   (def starts ![])
   (for i 0 (length lines)
     (def l (lines i))
-    (def m (peg/match `(* (any " ") (? "pub ") (? (+ "inline " "export " "noinline "))
-                          "fn " (<- (some (+ :w "_"))))
+    (def m (peg/match `(seq (any " ") (? "pub ") (? (alt "inline " "export " "noinline "))
+                            "fn " ($ (some (alt :w "_"))))
                       l))
     (when m (array/push! starts [i (first m)])))
   (def out ![])

@@ -136,7 +136,7 @@
 (compwhen (dyn 'peg/match)
   (def capture-buf !"")
   (with-dyns [*err* capture-buf]
-    (peg/match `(* (constant ![]) (??)) "a"))
+    (peg/match `(seq ($const ![]) (??)) "a"))
   (assert (deep= """
                  ?? at [a] (index 0)
                  stack [1]:

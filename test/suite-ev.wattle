@@ -667,7 +667,7 @@
 (compwhen (dyn 'peg/match)
  (do
   (defn in-call-value [f]
-    (peg/match `(/ '(some :d) ~(fn [_] (f))) "123"))
+    (peg/match `(! ($ (some :d)) ~(fn [_] (f))) "123"))
   (defn message [f]
     (try (do (f) :no-error) ([e] (string e))))
   (def a (ev/chan 1))

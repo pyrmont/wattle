@@ -68,7 +68,7 @@
     ; Only re-indent if no dedented characters.
     (def str
       (if rewrite
-        (peg/replace-all `(* '(* (? "\r") "\n") (between 0 ~indent " "))
+        (peg/replace-all `(seq ($ (seq (? "\r") "\n")) (rep 0 ~indent " "))
                         (fn [_mtch eol] eol) text)
         text))
 

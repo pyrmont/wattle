@@ -56,10 +56,10 @@
 ; which is the same answer by construction rather than by resemblance.
 (def- run-peg
   (peg/compile
-    `(any (choice
-            (sequence (not (look -1 (range "AZ" "az")))
-                      (capture (sequence "/" (some (choice (range "AZ" "az" "09")
-                                                           (set "_./-"))))))
+    `(any (alt
+            (seq (not (peek -1 (range "AZ" "az")))
+                 ($ (seq "/" (some (alt (range "AZ" "az" "09")
+                                        (set "_./-"))))))
             1))))
 
 (defn- source-path

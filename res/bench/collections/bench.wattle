@@ -137,7 +137,7 @@
 
 ; A `cms` rule splices what its function returns into the captures, and is the
 ; one PEG rule that reads an indexed value. Neither older corpus contains one.
-(def- splice-peg (peg/compile `(any (cms "a" ~(fn [& _] [:p :q :r])))))
+(def- splice-peg (peg/compile `(any (keep-each! "a" ~(fn [& _] [:p :q :r])))))
 
 (defn- peg-splice []
   (var n 0)

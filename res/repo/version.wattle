@@ -21,7 +21,7 @@
 
 (import ../common :as tools)
 
-(def- release-peg (peg/compile `(* :d+ "." :d+ "." :d+ -1)))
+(def- release-peg (peg/compile `(seq :d+ "." :d+ "." :d+ -1)))
 
 ; The man page sources: the overview, one page for each subcommand and the
 ; section 7 pages.
@@ -85,7 +85,7 @@
                 ["build.zig.zon" "    .version = " (string "    .version = \"" version "\",")]
                 ; The banner's version is the second word, and the platform
                 ; after it stays as it is.
-                ["README.md" (peg/compile `(* "Wattle " (some (if-not " " 1)) " " (thru "for help") -1))
+                ["README.md" (peg/compile `(seq "Wattle " (some (if-not " " 1)) " " (thru "for help") -1))
                  #(string "Wattle " version (string/slice $ (string/find " " $ 7)))]))
   ; Every new text is computed before any file is written, so a file without
   ; its line leaves the tree as it was.
