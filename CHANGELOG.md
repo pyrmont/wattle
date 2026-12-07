@@ -3,7 +3,7 @@
 Each release lists what changed since the release before it. The changes made
 since the most recent release are under Unreleased.
 
-## Unreleased
+## 0.5.0 (2026-12-07)
 
 - Rename the PEG operators by what they do to the captures. An operator
   without a marker only matches, a `$` prefix adds a value to the result, and
