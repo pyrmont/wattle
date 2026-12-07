@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ECSTATIC_VERSION: v0.1.0
+  ECSTATIC_VERSION: v0.1.1
   PREDOC_VERSION: v0.6.0
 
 jobs:
