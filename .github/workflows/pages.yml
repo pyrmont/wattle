@@ -1,8 +1,9 @@
 name: Pages
 
-# Builds the website at pyrmont.github.io/wattle from a release and deploys it
-# to GitHub Pages. It runs when a release is published, and by hand with a tag
-# as its input. `res/site/_ecstatic.wattle` is the site's Ecstatic theme.
+# Builds the website at pyrmont.github.io/wattle from a tag and deploys it to
+# GitHub Pages. `release.yml` runs it after it drafts a release, and it runs by
+# hand with a tag or branch as its input. `res/site/_ecstatic.wattle` is the site's
+# Ecstatic theme.
 #
 # The build runs on released versions of `ecstatic` and `predoc`, both
 # downloaded as their Linux x86-64 archives.
@@ -10,8 +11,12 @@ name: Pages
 # This file is verified by its first run, as `test.yml` is.
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      version:
+        description: "The tag to deploy, such as v0.1.0"
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -40,7 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      VERSION: ${{ inputs.version || github.event.release.tag_name }}
+      VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4

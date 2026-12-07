@@ -88,8 +88,9 @@ draft GitHub release with the archives attached and the release's section of
 `CHANGELOG.md` as its notes. Each entry is joined onto one line, because
 GitHub keeps the line breaks of a release's notes and `CHANGELOG.md` is
 wrapped to 80 columns. A build whose `wattle --version` is not the tag's
-number fails. When the workflow succeeds, review the draft release and
-publish it.
+number fails. Once the draft exists, the workflow builds the website from the
+tag and deploys it to pyrmont.github.io/wattle. When the workflow succeeds,
+review the draft release and publish it.
 
 ## 6. Return to development
 
@@ -114,3 +115,13 @@ $ git push origin master
 
 From then on, each change worth recording adds a line to the Unreleased
 section of `CHANGELOG.md`.
+
+## Updating the website between releases
+
+The release workflow deploys the website from the tag. To deploy a change to
+`res/site/` before the next release, commit and push it, then run the `pages`
+workflow with the ref to deploy:
+
+```console
+$ gh workflow run pages.yml -f version=master
+```

@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the archives for a tagged release and attaches them to a draft
-# GitHub release. `RELEASING.md` is the procedure this is one step of.
+# Builds the archives for a tagged release, attaches them to a draft GitHub
+# release, and then deploys the website from the tag with `pages.yml`.
+# `RELEASING.md` is the procedure this is one step of.
 #
 # Each archive is an installation prefix: `bin/`, `lib/`, `share/man/` and
 # `share/wattle/`, with `LICENSE`, `README.md` and `CHANGELOG.md` beside them.
@@ -133,3 +134,13 @@ jobs:
           overwrite_files: false
           tag_name: ${{ inputs.version }}
           body_path: notes.md
+
+  pages:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      version: ${{ inputs.version }}

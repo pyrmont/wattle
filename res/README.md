@@ -231,5 +231,6 @@ ecstatic build -s res/site -d tmp/site
 ecstatic serve -d tmp/site
 ```
 
-`.github/workflows/pages.yml` builds the site and deploys it when a release is
-published.
+`.github/workflows/pages.yml` builds the site and deploys it. The release
+workflow runs it from the tag after drafting the release, and it can be run by
+hand with a tag or branch as its version input.
