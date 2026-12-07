@@ -631,21 +631,35 @@ pub fn signalIndex(key: [*]const u8, len: usize) i32 {
 pub fn wait(pid: i64, val: *i32) i32 {
     var status: c_int = 0;
     _ = c.retryIntr(c.waitpid, .{ @as(sys.pid_t, @intCast(pid)), &status, @as(c_int, 0) });
+    return classify(@bitCast(status), val);
+}
 
-    const bits: u32 = @bitCast(status);
-    if (std.c.W.IFEXITED(bits)) {
-        val.* = @intCast(std.c.W.EXITSTATUS(bits));
+/// Classifies a `waitpid` status word and stores the number that goes with
+/// the outcome in `val`.
+///
+/// `bits` is in the layout Linux, macOS and the BSDs share: the low seven bits
+/// are the terminating signal, or zero for an exit and `0x7f` for a stop. Bit
+/// `0x80` is the core-dump flag, and the next byte is the exit code or the
+/// stop signal. On the fourth outcome `val` is the whole word. This function
+/// cannot raise.
+///
+/// The word is decoded here rather than by `std.c.W` because the Linux
+/// `IFSTOPPED` there classifies a signal with the core-dump flag as a stop.
+pub fn classify(bits: u32, val: *i32) i32 {
+    const low = bits & 0x7f;
+    if (low == 0) {
+        val.* = @intCast((bits >> 8) & 0xff);
         return wait_exited;
     }
-    if (std.c.W.IFSTOPPED(bits)) {
-        val.* = @intCast(@backingInt(std.c.W.STOPSIG(bits)));
+    if (bits & 0xff == 0x7f) {
+        val.* = @intCast((bits >> 8) & 0xff);
         return wait_stopped;
     }
-    if (std.c.W.IFSIGNALED(bits)) {
-        val.* = @intCast(@backingInt(std.c.W.TERMSIG(bits)));
+    if (low != 0x7f) {
+        val.* = @intCast(low);
         return wait_signaled;
     }
-    val.* = status;
+    val.* = @bitCast(bits);
     return wait_unknown;
 }
 

@@ -5,6 +5,10 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Report 128 plus the signal number from `os/execute` and `os/proc-wait` on
+  Linux when a child is killed by a signal that dumps core, such as SIGSEGV.
+  The result was 128.
+
 ## 0.5.1 (2026-12-07)
 
 - Add examples to the wattle-peg(7) man page and clarify the wording of it

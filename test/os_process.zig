@@ -182,6 +182,34 @@ fn theSignalLookup() void {
     expect(os_process.signalIndex("vtlarm", 6) == -1);
 }
 
+fn theWaitClassification() void {
+    var value: i32 = -1;
+
+    // An exit carries its code in the second byte.
+    expect(os_process.classify(0x0300, &value) == os_process.wait_exited);
+    expect(value == 3);
+
+    // A terminating signal is the low seven bits.
+    expect(os_process.classify(0x000f, &value) == os_process.wait_signaled);
+    expect(value == 15);
+
+    // The core-dump flag does not make a signal a stop. These are SIGILL and
+    // SIGSEGV with the flag set.
+    expect(os_process.classify(0x0084, &value) == os_process.wait_signaled);
+    expect(value == 4);
+    expect(os_process.classify(0x008b, &value) == os_process.wait_signaled);
+    expect(value == 11);
+
+    // A stop is `0x7f` in the low byte and the signal in the second.
+    expect(os_process.classify(0x137f, &value) == os_process.wait_stopped);
+    expect(value == 0x13);
+
+    // Linux's word for a continued process is none of the three, and the
+    // value is the whole word.
+    expect(os_process.classify(0xffff, &value) == os_process.wait_unknown);
+    expect(value == 0xffff);
+}
+
 fn theHostOperations() void {
     expect(os_process.processId() > 0);
     expect(os_process.shell("exit 0") == 0);
@@ -385,6 +413,7 @@ pub fn run() void {
 
     if (!windows) {
         theSignalLookup();
+        theWaitClassification();
         theHostOperations();
 
         harness.init();

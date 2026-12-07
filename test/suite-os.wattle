@@ -387,6 +387,14 @@
       (assert (not dropped-alive) "a collected process is killed and reaped")
       (assert kept-alive "a process spawned with :d is not")))
 
+  ; A child killed by a signal reports 128 and the signal, including a signal
+  ; whose default action dumps core.
+  (compwhen (not= :windows (os/which))
+    (assert (= 143 (os/execute ["/bin/sh" "-c" "kill -TERM $$"] :p))
+            "a child killed by SIGTERM reports 143")
+    (assert (= 139 (os/execute ["/bin/sh" "-c" "kill -SEGV $$"] :p))
+            "a child killed by SIGSEGV reports 139"))
+
   ; A file given to os/spawn stays open in this process as the process's own
   ; stream, and that stream is closed on exec. Three spawns with the same file
   ; for stderr, each process kept, see the same number of descriptors. Where
