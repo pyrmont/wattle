@@ -457,6 +457,17 @@ div.manpage blockquote {
     font-size: 16px;
   }
 
+  /* The logo and the links are stacked and centred rather than wrapped
+     against the left edge. */
+  nav.site {
+    align-items: center;
+    flex-direction: column;
+  }
+
+  nav.site ul, nav.page ul {
+    justify-content: center;
+  }
+
   /* The sheet spans the screen's width: the negative margins cancel the
      body's side padding, so only its top and bottom edges show. */
   div.manpage {
@@ -469,8 +480,17 @@ div.manpage blockquote {
   }
 
   div.manpage div.header > div:not(:first-child),
-  div.manpage div.footer > div:not(:nth-child(2)) {
+  div.manpage div.footer > div:last-child {
     display: none;
+  }
+
+  /* The foot has the version on the left and the date on the right. */
+  div.manpage div.footer > div {
+    flex: 1;
+  }
+
+  div.manpage div.footer div.date {
+    text-align: right;
   }
 
   div.manpage div.codeblock, div.manpage pre, div.manpage blockquote {
