@@ -5,6 +5,9 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Add examples to the wattle-peg(7) man page and clarify the wording of it
+  and wattle(7).
+
 ## 0.5.0 (2026-12-07)
 
 - Rename the PEG operators by what they do to the captures. An operator
