@@ -11,6 +11,20 @@ release's number. `src/README.md` describes the version label.
 The commands below use `0.1.0` as the example version. They need `wattle` and
 `predoc` on the PATH.
 
+`res/repo/release.wattle` runs these steps. After the Unreleased section of
+`CHANGELOG.md` is edited (step 2), `prepare` runs steps 1 to 5:
+
+```console
+$ wattle res/repo/release.wattle prepare 0.1.0
+```
+
+It stops when the draft release exists. After the draft is reviewed and
+published, `finish` runs step 6:
+
+```console
+$ wattle res/repo/release.wattle finish 0.1.0
+```
+
 ## 1. Check the development branch
 
 Ensure all intended changes have been committed, and push `master`:

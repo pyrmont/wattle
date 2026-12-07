@@ -196,6 +196,21 @@ Unreleased heading in `CHANGELOG.md` with the release number and date.
 The script prepares all file changes before writing them. It stops if a line
 selected for replacement is missing or occurs more than once.
 
+### Releases
+
+`release.wattle` runs the steps in [RELEASING.md](../RELEASING.md):
+
+```sh
+wattle res/repo/release.wattle prepare 0.1.0
+wattle res/repo/release.wattle finish 0.1.0
+```
+
+`prepare` runs steps 1 to 5 and stops when the draft release exists. `finish`
+checks that the release is published and runs step 6. Both stop at the first
+failed step. When `HEAD` is the release commit, `prepare` starts at the push
+that follows that commit, so a run stopped by a failed workflow can be
+repeated.
+
 ### Source conversion
 
 `janet-to-wattle.wattle FILE.janet ...` writes a `.wattle` file beside each
