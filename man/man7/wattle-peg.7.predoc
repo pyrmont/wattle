@@ -83,8 +83,8 @@ QUOTING
 =======
 
 A PEG is data, so it is typically quoted to prevent evaluation. With ``'``
-every symbol in the PEG stays a symbol. A function written inside a quoted PEG
-is therefore the symbol, not the function. So the following code
+every symbol in the PEG stays a symbol. A function name written inside a quoted
+PEG will resolve to the symbol, not the function. So the following code
 
 ````
 (peg/match '(! ($ :d+) scan-number) "12")  ; => ![scan-number]
@@ -296,7 +296,7 @@ produced.
   Matches _patt_ and discards its captures and its tags.
 
 - (**drop-vals!** _patt_):
-  Matches _patt_ and removes its captures from the result. Its tagged
+  Matches _patt_ and removes its captures from the results array. Its tagged
   captures remain available to **$ref** and **ref**.
 
 - (**drop-tags!** _patt_ _?tag_):
@@ -393,8 +393,8 @@ Build a value from the captures with a function:
 Map words to values with a map:
 
 ````
-(def dir '(some (alt (! ($ (alt "up" "down")) {"up" -1 "down" 1})
-                     1)))
+(def dir '(some (alt (! ($ (alt "up" "down")) {"up" -1 "down" 1}) 1)))
+
 (peg/match dir "up down down")  ; => ![-1 1 1]
 ````
 
@@ -402,8 +402,7 @@ Record the line and column of each ``#`` in a grid:
 
 ````
 (def cells
-  `(any (alt (seq (! (seq ($line) ($col)) ~(fn [l c] [l c])) "#")
-             1)))
+  `(any (alt (seq (! (seq ($line) ($col)) ~(fn [l c] [l c])) "#") 1)))
 
 (peg/match cells "..#\n#..")  ; => ![[1 3] [2 1]]
 ````
@@ -418,6 +417,61 @@ Split a line on whitespace:
 
 ````
 (peg/match '(split :s+ ($ :S+)) "a  b c")  ; => !["a" "b" "c"]
+````
+
+Read each line as a key and a value, matching the value against only the
+rest of its line:
+
+````
+(def entries
+  '(some (cut "\n" (group! (seq ($ (to "=")) "=" ($ (any 1)))))))
+
+(peg/match entries "a=1\nlang=Wattle\n")  ; => ![!["a" "1"] !["lang" "Wattle"]]
+````
+
+Read columns of a fixed width whose values are padded with spaces:
+
+````
+(def rows '(some (group! (seq (in 6 ($ :a+)) (in 4 ($num :d+))))))
+
+(peg/match rows "Ada   36  Grace 85  ")  ; => ![!["Ada" 36] !["Grace" 85]]
+````
+
+Match a closing tag against the opening tag with a tag and **ref**:
+
+````
+(def elem '(seq "<" ($ :w+ :tag) ">" ($ (to "</")) "</" (ref :tag) ">"))
+
+(peg/match elem "<b>bold</b>")  ; => !["b" "bold"]
+(peg/match elem "<b>bold</i>")  ; => nil
+````
+
+Read a quoted field in which ``''`` is an escaped quote:
+
+````
+(def field
+  '(join! (seq "'" (any (alt (! "''" "'") ($ (if-not "'" 1)))) "'")))
+
+(peg/match field "'it''s here'")  ; => !["it's here"]
+````
+
+Reject an IPv4 address with an octet over 255:
+
+````
+(def ip
+  `{:octet (keep! ($num :d+) ~(fn [n] (when (<= n 255) n)))
+    :main (seq :octet (rep 3 (seq "." :octet)) -1)})
+
+(peg/match ip "192.168.0.1")    ; => ![192 168 0 1]
+(peg/match ip "192.168.0.256")  ; => nil
+````
+
+Read a string whose length is given by its first byte:
+
+````
+(def record '(seq (drop-vals! ($uint 1 :len)) ($ (rep ($ref :len) 1))))
+
+(peg/match record "\x03abcde")  ; => !["abc"]
 ````
 
 SEE ALSO

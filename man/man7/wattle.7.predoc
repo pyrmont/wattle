@@ -101,21 +101,21 @@ every content line has the opening quotes' indentation, that indentation is
 removed from each line.
 
 ````
-(type "a\nb")                ; :string
-(type """raw\n""")           ; :string
-(type !"a\nb")               ; :buffer
-(type !"""raw\n""")          ; :buffer
+(type "a\nb")                ; => :string
+(type """raw\n""")           ; => :string
+(type !"a\nb")               ; => :buffer
+(type !"""raw\n""")          ; => :buffer
 
-(length "e")                 ; 1 byte
-(length "é")                 ; 2 bytes
+(length "e")                 ; => 1 (one byte)
+(length "é")                 ; => 2 (two bytes)
 
 (def text
   """
   first
   second
   """)
-(= text "first\nsecond")     ; true
-(= "\\n" """\n""")           ; true: raw \n is two bytes
+(= text "first\nsecond")     ; => true
+(= "\\n" """\n""")           ; => true (raw \n is two bytes)
 ````
 
 Collections
@@ -180,9 +180,9 @@ original, so an update need not copy the entire collection.
 ````
 (def xs [1 2])
 (def ys (conj xs 3))
-xs                    ; [1 2]
-ys                    ; [1 2 3]
-(assoc {:a 1} :b 2)   ; {:a 1 :b 2}
+xs                    ; => [1 2]
+ys                    ; => [1 2 3]
+(assoc {:a 1} :b 2)   ; => {:a 1 :b 2}
 ````
 
 Arrays and tables are mutable. Operations such as ``put!`` and ``array/push!``
@@ -191,7 +191,7 @@ change them in place:
 ````
 (def items ![1 2])
 (array/push! items 3)
-items                 ; ![1 2 3]
+items                 ; => ![1 2 3]
 ````
 
 Arrays and tables compare by identity. Vectors, maps and sets compare by their
@@ -204,8 +204,8 @@ Vectors and arrays are indexed from zero. ``get`` reads a position or key and
 accepts an optional default:
 
 ````
-(get [10 20] 1)        ; 20
-(get [10 20] 2 :oops)  ; :oops
+(get [10 20] 1)        ; => 20
+(get [10 20] 2 :oops)  ; => :oops
 ````
 
 Map and table literals alternate key and value expressions. Neither type can
@@ -216,17 +216,17 @@ expression evaluation inside their literals. ``has-value?`` checks set
 membership:
 
 ````
-(get {:name "Ada"} :name)        ; "Ada"
-(get {:name "Ada"} :age :oops)   ; :oops
-(has-value? #{1 2} 2)            ; true
+(get {:name "Ada"} :name)        ; => "Ada"
+(get {:name "Ada"} :age :oops)   ; => :oops
+(has-value? #{1 2} 2)            ; => true
 ````
 
 A collection can also be called with an index or key to look up a value:
 
 ````
-([10 20] 1)             ; 20
-({:name "Ada"} :name)   ; "Ada"
-(#{1 2 3} 2)            ; 2
+([10 20] 1)             ; => 20
+({:name "Ada"} :name)   ; => "Ada"
+(#{1 2 3} 2)            ; => 2
 ````
 
 BINDINGS AND CONTROL FLOW
@@ -243,7 +243,7 @@ within a specified scope:
 (var total raise)
 (set total (+ total 3))
 (let [x 4, y 5]
-  (+ x y total))          ; 19
+  (+ x y total))          ; => 19
 ````
 
 Patterns
@@ -272,12 +272,12 @@ library defines ``when`` for a conditional body, ``cond`` for successive tests
 and ``case`` for comparing one value with several candidates:
 
 ````
-(if (> total 0) :positive :nonpositive)  ; :positive
-(when (> total 0) :positive)             ; :positive
+(if (> total 0) :positive :nonpositive)  ; => :positive
+(when (> total 0) :positive)             ; => :positive
 (cond (< total 0) :negative
       (= total 0) :zero
-      :positive)                         ; :positive
-(case total 0 :zero 10 :ten :other)      ; :ten
+      :positive)                         ; => :positive
+(case total 0 :zero 10 :ten :other)      ; => :ten
 ````
 
 Loops
@@ -303,7 +303,7 @@ in their enclosing scope.
 
 ````
 (def double (fn [x] (* x 2)))
-(double 3)                ; 6
+(double 3)                ; => 6
 
 (defn sum [xs]
   (reduce + 0 xs))
@@ -311,7 +311,7 @@ in their enclosing scope.
 (defn add-all [& numbers]
   (sum numbers))
 
-(add-all 1 2 3)           ; 6
+(add-all 1 2 3)           ; => 6
 ````
 
 A function can have several arities. Each clause begins with a parameter
@@ -332,8 +332,8 @@ A final map may supply or override those pairs:
 (defn greet-with [name & {:keys [prefix] :or {prefix "Hello"}}]
   (string prefix ", " name "!"))
 
-(greet-with "Ada" :prefix "Hi")    ; "Hi, Ada!"
-(greet-with "Ada" {:prefix "Hi"})  ; "Hi, Ada!"
+(greet-with "Ada" :prefix "Hi")    ; => "Hi, Ada!"
+(greet-with "Ada" {:prefix "Hi"})  ; => "Hi, Ada!"
 ````
 
 A short function has the form ``#(...)``. Within it, ``$`` or ``$0`` is the
@@ -341,7 +341,7 @@ first argument, ``$1`` the second, and ``$&`` the remaining arguments after the
 highest numbered argument used:
 
 ````
-(map #(* $ 2) [1 2 3])  ; ![2 4 6]
+(map #(* $ 2) [1 2 3])  ; => ![2 4 6]
 ````
 
 MACROS
@@ -361,8 +361,8 @@ while ``~|args`` inserts each form from a sequence:
 
 (var calls 0)
 (twice (set calls (+ calls 1)))
-calls                            ; 2
-(call-with + 1 2)                ; 3
+calls                            ; => 2
+(call-with + 1 2)                ; => 3
 ````
 
 ``twice`` inserts its argument twice, so the argument is evaluated twice when
@@ -427,10 +427,10 @@ result:
 
 ````
 (try 42
-  ([e] 0))                 ; 42
+  ([e] 0))                 ; => 42
 
 (try (error "failed")
-  ([e] e))                 ; "failed"
+  ([e] e))                 ; => "failed"
 ````
 
 SEE ALSO
