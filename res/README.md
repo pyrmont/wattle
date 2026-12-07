@@ -16,6 +16,7 @@ produces. It also compiles `tools/layout.zig` and `tools/pty.zig` into
 | `bench/`      | benchmarks and their corpora                                    |
 | `repo/`       | chores about the repository rather than the runtime             |
 | `completion/` | shell completions for the `wattle` command                      |
+| `site/`       | the website, with the man pages as HTML                         |
 | `editor/`     | editor support: Tree-sitter and TextMate grammars, Neovim files |
 | `examples/`   | example programs and worked examples of native and web builds   |
 
@@ -214,3 +215,21 @@ independently of the build under test because mutation testing modifies that
 build. Scripts using newer language features require an updated installation.
 Benchmark corpora are the exception: the build under test runs the `.wattle`
 program, and C Janet runs the corresponding `.janet` program.
+
+## Website
+
+`site/` holds the website at pyrmont.github.io/wattle as an
+[Ecstatic](https://github.com/pyrmont/ecstatic) site. `_ecstatic.wattle` is
+the theme. It converts each man page source with the `predoc` on the `PATH`,
+lists the pages of section 1 and section 7 on `commands.html`, `language.html`
+and the landing page, and highlights Wattle code with the grammar in
+`editor/textmate/`. The other files beginning with `_` are the templates and
+the navigation they share. To build the site into `tmp/site` and serve it:
+
+```sh
+ecstatic build -s res/site -d tmp/site
+ecstatic serve -d tmp/site
+```
+
+`.github/workflows/pages.yml` builds the site and deploys it when a release is
+published.

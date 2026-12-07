@@ -1,0 +1,183 @@
+; The Ecstatic theme for the website at pyrmont.github.io/wattle.
+;
+;   ecstatic build -s res/site -d <dir>
+;
+; The site is `index.html` from `_index.html`, `commands.html` and
+; `language.html` from `_list.html`, `style.css`, and an HTML page under `man/`
+; for each man page source in `man/man1/` and `man/man7/`. Each page starts
+; with the navigation in `_nav.html`. The man pages of section 1 are listed on
+; `commands.html` and those of section 7 on `language.html`, and both lists are
+; on the landing page, each entry with the description from the page's NAME
+; section. Every page ends with `_footer.html`. On a list page and on a man
+; page, the navigation's link to the list that has the page is marked with
+; `aria-current="page"`.
+;
+; The man pages are converted by the `predoc` on the PATH, in one run so that
+; each reference to another Wattle man page is a link to that page. Each page
+; is `_page.html` with the converted man page in place of `{content}`.
+;
+; Code is highlighted with the Wattle grammar in `res/editor/textmate/`. In a
+; man page, a code block is highlighted unless its first line begins with
+; `$ `, which marks a shell session. On the landing page, the content of
+; `<pre class="wattle"><code>` is highlighted.
+
+(defn- unescape
+  "Returns the text of html, in which only `&`, `<` and `>` are escaped."
+  [html]
+  (->> html
+       (string/replace-all "&lt;" "<")
+       (string/replace-all "&gt;" ">")
+       (string/replace-all "&amp;" "&")))
+
+(defn- highlight-blocks
+  """
+  Returns html with the content of each element that begins with open and
+  ends with close replaced by its highlighted lines, when (highlight? code)
+  is true for the element's code.
+  """
+  [html open close grammar highlight?]
+  (def out !"")
+  (var pos 0)
+  (while (def start (string/find open html pos))
+    (def from (+ start (length open)))
+    (def end (string/find close html from))
+    (assertf end "no %s after %s" close open)
+    (def text (string/slice html from end))
+    (def code (unescape text))
+    (buffer/push! out (string/slice html pos from)
+                  (if (highlight? code)
+                    (string/join "\n" (highlight/lines grammar code))
+                    text))
+    (set pos end))
+  (buffer/push! out (string/slice html pos))
+  (string out))
+
+(defn- sources
+  "Returns the paths of the man page sources under the directory root."
+  [root]
+  (def paths ![])
+  (each dir ["man/man1" "man/man7"]
+    (each file (sort (os/dir (string root "/" dir)))
+      (when (string/has-suffix? ".predoc" file)
+        (array/push! paths (string root "/" dir "/" file)))))
+  paths)
+
+(defn- fill
+  """
+  Returns text with each placeholder `{key}` replaced by the value of the
+  keyword key in values. Other text in braces is unchanged.
+  """
+  [text values]
+  (var out text)
+  (each [k v] (pairs values)
+    (set out (string/replace-all (string "{" k "}") v out)))
+  out)
+
+(defn- nav
+  "Returns the site navigation for a page in the directory prefix."
+  [source prefix]
+  (fill (slurp (string source "/_nav.html"))
+        {:home (if (empty? prefix) "./" prefix) :root prefix}))
+
+(defn- man-pages
+  """
+  Returns a map of the name of each man page, such as `wattle-run.1.html`, to
+  its HTML. The pages and the template are written to a temporary directory
+  and the file beside it, which are removed.
+  """
+  [root template]
+  (def tmp (string (string/trimr (or (os/getenv "TMPDIR") "/tmp") "/")
+                   "/wattle-site-" (os/getpid)))
+  (def tmp-template (string tmp ".html"))
+  (os/mkdir tmp)
+  (spit tmp-template template)
+  (defer (do
+           (each file (os/dir tmp) (os/rm (string tmp "/" file)))
+           (os/rmdir tmp)
+           (os/rm tmp-template))
+    (os/execute ["predoc" "-f" "html" "--no-ad"
+                 "-t" tmp-template
+                 "-x" "{name}.{section}.html"
+                 "-o" tmp
+                 |(sources root)] :px)
+    (from-pairs (map (fn [file] [file (slurp (string tmp "/" file))])
+                     (os/dir tmp)))))
+
+(defn- description
+  "Returns the content of the description meta element in html, as HTML."
+  [html]
+  (def open "<meta name=\"description\" content=\"")
+  (def start (string/find open html))
+  (assertf start "no description in a man page")
+  (def from (+ start (length open)))
+  (string/slice html from (string/find "\"" html from)))
+
+(defn- entries
+  """
+  Returns the HTML of a definition list entry for each man page in pages, a
+  map of file names to HTML, whose section is section. Links are relative to
+  the directory prefix. The pages are sorted by name, so `wattle` is first.
+  """
+  [pages section prefix]
+  (def items ![])
+  (each [file html] (pairs pages)
+    (def base (string/slice file 0 -6))
+    (when (string/has-suffix? (string "." section) base)
+      (def name (string (string/slice base 0 (- -2 (length section))) "(" section ")"))
+      (array/push! items [name (string "  <dt><a href=\"" prefix "man/" file "\">" name
+                                       "</a></dt><dd>" (description html) "</dd>")])))
+  (string/join "\n" (map last (sort-by first items))))
+
+(defn- mark-current
+  """
+  Returns html with `aria-current="page"` on its first link to href, which is
+  the link in the site navigation.
+  """
+  [html href]
+  (def link (string "href=\"" href "\""))
+  (assertf (string/find link html) "no link to %s" href)
+  (string/replace link (string link " aria-current=\"page\"") html))
+
+(def- lists
+  [{:path "commands.html" :key :commands :section "1" :title "Commands"
+    :lede "The wattle command and its subcommands."}
+   {:path "language.html" :key :language :section "7" :title "Language"
+    :lede "The Wattle language, and the layout of projects, applications and dependencies."}])
+
+(defn- section-list
+  "Returns the entry of lists for the man page named file, such as `wattle-run.1.html`."
+  [file]
+  (def section (string/slice file -7 -6))
+  (assertf (find (fn [l] (= section (l :section))) lists) "no list for section %s" section))
+
+(defn build [site]
+  (def source (site :source))
+  (def root (string source "/../.."))
+  (def grammar (get (highlight/load-grammars (string root "/res/editor/textmate"))
+                    "source.wattle"))
+  (def code? (fn [code] (not (string/has-prefix? "$ " code))))
+  (def footer (slurp (string source "/_footer.html")))
+  (def pages (man-pages root (fill (slurp (string source "/_page.html"))
+                                   {:nav (nav source "../") :footer footer})))
+  (def index-values !{:nav (nav source "") :footer footer})
+  (each l lists
+    (put! index-values (l :key) (entries pages (l :section) "")))
+  [{:path "index.html"
+    :body (highlight-blocks (fill (slurp (string source "/_index.html")) index-values)
+                            "<pre class=\"wattle\"><code>" "</code></pre>"
+                            grammar (fn [_] true))}
+   |(map (fn [l]
+           {:path (l :path)
+            :body (mark-current
+                    (fill (slurp (string source "/_list.html"))
+                          {:nav (nav source "") :footer footer :title (l :title) :lede (l :lede)
+                           :list (entries pages (l :section) "")})
+                    (l :path))})
+         lists)
+   |(map (fn [[file html]]
+           {:path (string "man/" file)
+            :body (mark-current
+                    (highlight-blocks html "<div class=\"codeblock\">" "</div>"
+                                      grammar code?)
+                    (string "../" ((section-list file) :path)))})
+         (pairs pages))])

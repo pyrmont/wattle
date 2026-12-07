@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wattle - A language for fun</title>
+<meta name="description" content="Wattle is a Lisp-like programming language with a syntax inspired by Clojure. It reimplements in Zig the virtual machine, compiler and core library of Janet.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+{nav}
+<nav class="page">
+  <ul>
+    <li><a href="#example">Example</a></li>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#syntax">Syntax</a></li>
+    <li><a href="#install">Install</a></li>
+    <li><a href="#documentation">Documentation</a></li>
+  </ul>
+</nav>
+<main>
+<header class="intro">
+<h1>Wattle</h1>
+<p class="lede"><strong>Wattle</strong> is a Lisp-like programming language. It
+reimplements in <a href="https://ziglang.org">Zig</a> the virtual machine,
+compiler and core library of <a href="https://janet-lang.org">Janet</a>, with a
+syntax inspired by <a href="https://clojure.org">Clojure</a>.</p>
+<p class="warning">Wattle is experimental. It was written primarily using
+LLM-based coding agents.</p>
+<p>Wattle is designed for distributing programs. <code>wattle build</code>
+makes a standalone executable, a WebAssembly program for a browser or a custom
+build of the runtime from a program and an <code>info.edn</code>.</p>
+</header>
+
+<section id="example">
+<h2>Example</h2>
+<pre class="wattle"><code>(def langs [{:name "Janet" :host "C"}
+            {:name "Clojure" :host "Java"}])
+
+(defn describe [{name :name host :host}]
+  (string name " is implemented in " host))
+
+; conj returns a new vector and leaves langs unchanged
+(def more (conj langs {:name "Wattle" :host "Zig"}))
+
+(each lang more
+  (print (describe lang)))</code></pre>
+<pre class="output"><code>Janet is implemented in C
+Clojure is implemented in Java
+Wattle is implemented in Zig</code></pre>
+</section>
+
+<section id="features">
+<h2>Features</h2>
+<ul class="columns">
+  <li>Persistent, immutable vectors, maps and sets beside mutable arrays and tables</li>
+  <li>A parsing expression grammar (PEG) engine</li>
+  <li>Macros and compile-time computation</li>
+  <li>A per-thread event loop for IO, with green threads and OS threads</li>
+  <li>Erlang-style supervision trees</li>
+  <li>Networking, subprocesses and file system functions</li>
+  <li>Native modules written in Zig</li>
+  <li>A C foreign function interface</li>
+  <li>A REPL with a debugger</li>
+</ul>
+</section>
+
+<section id="syntax">
+<h2>Syntax</h2>
+<table>
+<thead>
+<tr><th>source</th><th>value</th><th>source</th><th>value</th></tr>
+</thead>
+<tbody>
+<tr><td><code>(f x)</code></td><td>tuple, the call form</td><td><code>#{a b}</code></td><td>set</td></tr>
+<tr><td><code>[a b]</code></td><td>vector</td><td><code>![a b]</code></td><td>array</td></tr>
+<tr><td><code>{:a 1}</code></td><td>map</td><td><code>!{:a 1}</code></td><td>table</td></tr>
+<tr><td><code>"ab"</code></td><td>string</td><td><code>!"ab"</code></td><td>buffer</td></tr>
+<tr><td><code>"""ab"""</code></td><td>string, raw</td><td><code>!"""ab"""</code></td><td>buffer, raw</td></tr>
+<tr><td><code>'x</code></td><td>quote</td><td><code>~x</code></td><td>unquote</td></tr>
+<tr><td><code>`x</code></td><td>quasiquote</td><td><code>|x</code></td><td>splice</td></tr>
+<tr><td><code>:ab</code></td><td>keyword</td><td><code>#(+ $ 1)</code></td><td>short function</td></tr>
+<tr><td><code>;</code></td><td>comment</td><td></td><td></td></tr>
+</tbody>
+</table>
+<p>The <a href="man/wattle.7.html">wattle(7)</a> page describes the
+language.</p>
+</section>
+
+<section id="install">
+<h2>Install</h2>
+<p>Each <a href="https://github.com/pyrmont/wattle/releases">release</a> has an
+archive for macOS on aarch64, Linux on x86-64 and aarch64, and Windows on
+x86-64. An archive is an installation prefix, with the <code>wattle</code>
+executable under <code>bin/</code> and the man pages under
+<code>share/man/</code>.</p>
+<p>To build from source, install <a href="https://ziglang.org">Zig</a> at the
+version in the repository's <code>.zigversion</code>:</p>
+<pre><code>git clone https://github.com/pyrmont/wattle
+cd wattle
+zig build</code></pre>
+<p>The executable is installed at <code>zig-out/bin/wattle</code>. Run it with
+no arguments to start a REPL, or with a path to run a script.</p>
+</section>
+
+<section id="documentation">
+<h2>Documentation</h2>
+<p>The man pages below are also installed with Wattle. In the REPL,
+<code>(doc symbol)</code> shows the documentation for a binding.</p>
+<div class="manuals">
+<div>
+<h3><a href="commands.html">Commands</a></h3>
+<dl>
+{commands}
+</dl>
+</div>
+<div>
+<h3><a href="language.html">Language</a></h3>
+<dl>
+{language}
+</dl>
+</div>
+</div>
+</section>
+</main>
+{footer}
+</body>
+</html>

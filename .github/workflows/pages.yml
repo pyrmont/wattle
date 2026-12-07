@@ -1,0 +1,75 @@
+name: Pages
+
+# Builds the website at pyrmont.github.io/wattle from a release and deploys it
+# to GitHub Pages. It runs when a release is published, and by hand with a tag
+# as its input. `res/site/_ecstatic.wattle` is the site's Ecstatic theme.
+#
+# The build runs on released versions of `ecstatic` and `predoc`, both
+# downloaded as their Linux x86-64 archives.
+#
+# This file is verified by its first run, as `test.yml` is.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The tag to deploy, such as v0.1.0"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  ECSTATIC_VERSION: v0.1.0
+  PREDOC_VERSION: v0.6.0
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERSION }}
+      - name: Install ecstatic and predoc
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          gh release download "$ECSTATIC_VERSION" -R pyrmont/ecstatic \
+            -p "ecstatic-$ECSTATIC_VERSION-linux-x86_64.tar.gz"
+          gh release download "$PREDOC_VERSION" -R pyrmont/predoc \
+            -p "predoc-$PREDOC_VERSION-linux-x86_64.tar.gz"
+          tar -xzf "ecstatic-$ECSTATIC_VERSION-linux-x86_64.tar.gz"
+          tar -xzf "predoc-$PREDOC_VERSION-linux-x86_64.tar.gz"
+          echo "$PWD/ecstatic-$ECSTATIC_VERSION" >> "$GITHUB_PATH"
+          echo "$PWD/predoc-$PREDOC_VERSION" >> "$GITHUB_PATH"
+      - name: Build
+        run: ecstatic build -s res/site -d _site
+      - uses: actions/configure-pages@v6
+      - name: Archive
+        run: tar --directory _site -cvf "$RUNNER_TEMP/artifact.tar" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5

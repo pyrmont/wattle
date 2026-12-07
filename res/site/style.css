@@ -1,0 +1,470 @@
+/* The stylesheet for the landing page and the man pages. The man page rules
+   style the classes that `predoc -f html` writes. */
+
+:root {
+  --text: #22211d;
+  --muted: #6b675c;
+  --bg: #fffdf6;
+  --panel: #f6f1df;
+  --rule: #e4dcc0;
+  --accent: #e8a600;
+  --link: #3d6a2c;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --sheet: #ffffff;
+  --hl-comment: #8a8370;
+  --hl-string: #3d6a2c;
+  --hl-constant: #8a5a00;
+  --hl-number: #a3461a;
+  --hl-keyword: #7a3e8f;
+  --hl-function: #1f5f8b;
+  --hl-variable: #22211d;
+  --hl-punctuation: #9b9482;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #ebe7da;
+    --muted: #a39e8d;
+    --bg: #1b1a16;
+    --panel: #26241e;
+    --rule: #3a372d;
+    --accent: #f2c230;
+    --link: #a9cf86;
+    --sheet: #23211c;
+    --hl-comment: #8c8775;
+    --hl-string: #a9cf86;
+    --hl-constant: #f2c230;
+    --hl-number: #f0a07a;
+    --hl-keyword: #d4a4e6;
+    --hl-function: #8cc4ec;
+    --hl-variable: #ebe7da;
+    --hl-punctuation: #7d7868;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 17px;
+  line-height: 1.55;
+  margin: 0 auto;
+  max-width: 52rem;
+  padding: 0 1.25rem;
+}
+
+a {
+  color: var(--link);
+}
+
+code, pre {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+pre {
+  background: var(--panel);
+  border-radius: 6px;
+  overflow-x: auto;
+  padding: 0.9rem 1rem;
+}
+
+pre.output {
+  background: transparent;
+  border: 1px dashed var(--rule);
+  color: var(--muted);
+}
+
+/* Highlighting. Ecstatic writes a class for each kind of token. */
+
+.hl-comment { color: var(--hl-comment); font-style: italic; }
+.hl-string, .hl-escape { color: var(--hl-string); }
+.hl-constant { color: var(--hl-constant); }
+.hl-number { color: var(--hl-number); }
+.hl-keyword, .hl-storage, .hl-operator { color: var(--hl-keyword); }
+.hl-function, .hl-builtin { color: var(--hl-function); }
+.hl-variable { color: var(--hl-variable); }
+.hl-punctuation { color: var(--hl-punctuation); }
+
+/* Navigation */
+
+nav.site {
+  align-items: baseline;
+  border-bottom: 1px solid var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  justify-content: space-between;
+  padding: 1rem 0;
+}
+
+nav.site a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+nav.site a:hover {
+  color: var(--link);
+}
+
+/* The link to the part of the site the page is in. */
+nav.site a[aria-current] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 5px;
+  margin: -0.2em -0.55em;
+  padding: 0.2em 0.55em;
+}
+
+nav.site a.home {
+  color: var(--accent);
+  font-size: 1.15em;
+  font-weight: 800;
+}
+
+/* A wattle leaf (a phyllode), drawn as a mask so that its colour is set here. */
+nav.site a.home::before {
+  --leaf: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><mask id='m'><rect width='24' height='24' fill='%23fff'/><path d='M5.4 18.4C7.5 12.5 13.5 5.2 20.3 3.6' fill='none' stroke='%23000' stroke-width='0.7' stroke-linecap='round'/></mask><path mask='url(%23m)' d='M5 19.5C2.5 10 9.5 3 21.2 3.4C17.5 7.5 12.5 15 5 19.5Z'/><path d='M5.4 19.1C4.6 20.1 3.6 21.1 2.6 21.9' fill='none' stroke='%23000' stroke-width='1.2' stroke-linecap='round'/></svg>");
+  background: var(--link);
+  content: "";
+  display: inline-block;
+  height: 1.17em;
+  margin-right: 0.1em;
+  -webkit-mask: var(--leaf) center / contain no-repeat;
+  mask: var(--leaf) center / contain no-repeat;
+  vertical-align: -0.26em;
+  width: 1.17em;
+}
+
+nav.site ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+nav.page {
+  font-size: 0.9rem;
+  padding: 0.6rem 0;
+}
+
+nav.page ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  justify-content: flex-end;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+nav.page a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+nav.page a:hover {
+  color: var(--link);
+}
+
+footer.site {
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 3rem;
+  padding: 1rem 0 2rem;
+}
+
+/* Landing page */
+
+header.intro h1 {
+  font-size: 3rem;
+  letter-spacing: -0.02em;
+  margin: 2.5rem 0 0.5rem;
+}
+
+header.intro h1::after {
+  background: var(--accent);
+  content: "";
+  display: block;
+  height: 0.3rem;
+  margin-top: 0.4rem;
+  width: 4rem;
+}
+
+p.lede {
+  font-size: 1.2rem;
+}
+
+p.warning {
+  border-left: 4px solid var(--accent);
+  color: var(--muted);
+  padding-left: 0.9rem;
+}
+
+main section {
+  margin-top: 2.5rem;
+}
+
+main h2 {
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 0.25rem;
+}
+
+ul.columns {
+  columns: 2 18rem;
+  column-gap: 2rem;
+  padding-left: 1.2rem;
+}
+
+ul.columns li {
+  break-inside: avoid;
+  margin-bottom: 0.3rem;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th, td {
+  border-bottom: 1px solid var(--rule);
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+div.manuals {
+  display: grid;
+  gap: 0 2.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.manuals dl, dl.manuals {
+  margin: 0;
+}
+
+.manuals dt {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  margin-top: 0.7rem;
+}
+
+.manuals dd {
+  color: var(--muted);
+  margin-left: 0;
+}
+
+/* Man pages */
+
+/* A man page is a sheet of paper on the page. */
+div.manpage {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 6px 18px rgba(0, 0, 0, 0.07);
+  margin: 2rem 0;
+  padding: 1.75rem 2.5rem 1.5rem;
+}
+
+/* Predoc's header and footer are the running head and foot of the sheet. */
+div.manpage div.header, div.manpage div.footer {
+  color: var(--muted);
+  display: flex;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+div.manpage div.header > div, div.manpage div.footer > div {
+  flex: 0 0 25%;
+}
+
+div.manpage div.header div.man-sec, div.manpage div.footer div.date {
+  flex: 1;
+  text-align: center;
+}
+
+div.manpage div.header > div:last-child, div.manpage div.footer > div:last-child {
+  text-align: right;
+}
+
+div.manpage div.footer {
+  margin-top: 3rem;
+}
+
+div.manpage h2.section {
+  border-bottom: 1px solid var(--rule);
+  font-size: 1.1rem;
+  letter-spacing: 0.04em;
+  margin-top: 2.25rem;
+  padding-bottom: 0.2rem;
+}
+
+div.manpage h3.subsection {
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+div.manpage h4 {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  font-weight: 400;
+}
+
+div.manpage p.synopsis {
+  column-gap: 0.5em;
+  display: grid;
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  grid-template-columns: auto 1fr;
+}
+
+div.manpage p.synopsis span.name {
+  grid-column: 1;
+}
+
+div.manpage p.synopsis span.rest {
+  grid-column: 2;
+}
+
+div.manpage p.synopsis + p.synopsis {
+  margin-top: 0.4em;
+}
+
+div.manpage p.synopsis:has(+ p.synopsis) {
+  margin-bottom: 0;
+}
+
+div.manpage em {
+  font-style: italic;
+}
+
+div.manpage span.raw, div.manpage span.path, div.manpage span.command,
+div.manpage span.arg-opt, div.manpage span.arg-mod, div.manpage span.arg-param,
+div.manpage span.xref, div.manpage span.ev {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+div.manpage span.command, div.manpage span.name,
+div.manpage span.arg-opt, div.manpage span.arg-mod {
+  font-weight: 600;
+}
+
+/* Code in running text has a faint background. */
+div.manpage p:not(.synopsis) :is(span.raw, span.path, span.ev) {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-radius: 3px;
+  padding: 0.05em 0.3em;
+}
+
+/* An option such as `-e` would otherwise break after its hyphen. */
+div.manpage span.arg-opt, div.manpage span.command {
+  white-space: nowrap;
+}
+
+div.manpage span.arg-param {
+  font-style: italic;
+}
+
+div.manpage table {
+  margin-top: 1rem;
+}
+
+div.manpage ul {
+  padding-left: 1.2rem;
+}
+
+div.manpage ul.tagged-list, div.manpage ul.indented-list {
+  list-style: none;
+  padding-left: 0;
+}
+
+div.manpage ul.tagged-list > li, div.manpage ul.indented-list > li {
+  margin-top: 1rem;
+}
+
+div.manpage ul.tagged-list.compact > li, div.manpage ul.indented-list.compact > li {
+  margin-top: 0.4rem;
+}
+
+div.manpage ul.tagged-list h4, div.manpage ul.indented-list h4 {
+  margin: 0;
+}
+
+div.manpage ul.tagged-list h4 {
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 0.1rem 0.5rem;
+  width: fit-content;
+}
+
+div.manpage ul.tagged-list > li > :not(h4), div.manpage ul.indented-list > li > :not(h4) {
+  margin-left: 1.75rem;
+}
+
+div.manpage ul.tagged-list h4 + p, div.manpage ul.indented-list h4 + p {
+  margin-top: 0.4rem;
+}
+
+div.manpage .compact {
+  margin: 1em 0;
+}
+
+div.manpage .compact > li > p {
+  margin: 0;
+}
+
+div.manpage div.codeblock {
+  background: var(--panel);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  margin: 1rem 0 1rem 1rem;
+  overflow-x: auto;
+  padding: 0.9rem 1rem;
+  white-space: pre;
+}
+
+div.manpage pre {
+  margin-left: 1rem;
+}
+
+div.manpage blockquote {
+  border-left: 4px solid var(--rule);
+  color: var(--muted);
+  margin-left: 1rem;
+  padding-left: 1rem;
+}
+
+@media (max-width: 600px) {
+  body {
+    font-size: 16px;
+  }
+
+  div.manpage {
+    padding: 1.25rem 1rem 1rem;
+  }
+
+  div.manpage div.header > div:not(:first-child),
+  div.manpage div.footer > div:not(:nth-child(2)) {
+    display: none;
+  }
+
+  div.manpage div.codeblock, div.manpage pre, div.manpage blockquote {
+    margin-left: 0;
+  }
+}
