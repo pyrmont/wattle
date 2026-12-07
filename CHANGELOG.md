@@ -3,7 +3,7 @@
 Each release lists what changed since the release before it. The changes made
 since the most recent release are under Unreleased.
 
-## Unreleased
+## 0.5.1 (2026-12-07)
 
 - Add examples to the wattle-peg(7) man page and clarify the wording of it
   and wattle(7).
