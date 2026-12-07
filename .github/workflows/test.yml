@@ -7,7 +7,14 @@ name: Test
 # workflow is verified by its first run. Read the first run rather than
 # assuming this one is right.
 
-on: [push, pull_request]
+# A push runs this workflow for branches only. A release tag names a commit
+# already tested on `master`, and the release workflow tests the tag before it
+# builds. `branches` is used rather than `tags-ignore`, because a `push` trigger
+# with only `tags-ignore` matches no branch either.
+on:
+  push:
+    branches: ['**']
+  pull_request:
 
 permissions:
   contents: read
