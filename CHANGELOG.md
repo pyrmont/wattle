@@ -14,6 +14,16 @@ since the most recent release are under Unreleased.
   refused, so `'` inside a PEG no longer captures and `%` is no longer an
   alias of `join!`. `!` replaces `/` as the alias of `replace!`. A marshalled
   PEG reads as before.
+- Add `$str` as the long name of the PEG operator `$`.
+- Add `wattle serve`, with the alias `s`, which evaluates code for an editor.
+  It reads one JSON request per line from standard input and writes JSON
+  replies to standard output. Each file has its own environment, and a form
+  that redefines a binding causes the forms that depend on it to be evaluated
+  again. `res/editor/nvim/` is a Neovim client for it.
+- Add a fifth argument to `compile`. When it is an array, the compiler appends
+  a vector `[kind sym]` for each global binding the form defines or uses.
+- Support `:cd` in `os/spawn` and `os/execute` on musl Linux.
+- Add the wattle-peg(7) man page, which describes PEGs.
 
 ## 0.4.0 (2026-11-15)
 
