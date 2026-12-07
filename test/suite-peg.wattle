@@ -124,6 +124,7 @@
 (def grmr '($ (seq ($ "a") ($ 1) ($ "c"))))
 (check-deep grmr "abc" !["a" "b" "c" "abc"])
 (check-deep grmr "acc" !["a" "c" "c" "acc"])
+(check-deep '($str (seq ($str "a") 1)) "ab" !["a" "ab"])
 
 ; Functions in grammar
 (def grmr-triple `(join! (any (! ($ 1) ~(fn [x] (string x x x))))))

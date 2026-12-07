@@ -122,6 +122,7 @@ const peg_specials = [_]SpecialPair{
     .{ .name = "$num", .special = specNum },
     .{ .name = "$pos", .special = specPos },
     .{ .name = "$ref", .special = specRecapture },
+    .{ .name = "$str", .special = specCapture },
     .{ .name = "$uint", .special = specUintLe },
     .{ .name = "$uint-be", .special = specUintBe },
     .{ .name = ">", .special = specPeek },
@@ -2058,7 +2059,7 @@ fn specCap1(b: *Builder, argv: []const repr.Value, op: constants.PegRule) raise.
     emit2(r, op, rule, tag);
 }
 
-/// `($ patt [tag])`.
+/// `($str patt [tag])` and `($ patt [tag])`.
 fn specCapture(b: *Builder, argv: []const repr.Value) raise.Error!void {
     return specCap1(b, argv, constants.PegRule.capture);
 }

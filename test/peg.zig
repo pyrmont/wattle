@@ -327,6 +327,7 @@ fn everySpecialEmitsItsInstruction() void {
     // Every alias emits what the name it aliases emits.
     bytecodeIs("'(join! 1)", &.{ op(constants.PegRule.accumulate), 3, 0, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(replace! 1 :x)", &.{ op(constants.PegRule.replace), 4, 0, 0, op(constants.PegRule.nchar), 1 });
+    bytecodeIs("'($str 1 :x)", &.{ op(constants.PegRule.capture), 3, 1, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(opt 1)", &.{ op(constants.PegRule.between), 0, 1, 4, op(constants.PegRule.nchar), 1 });
     bytecodeIs("'(debug)", &.{op(constants.PegRule.debug)});
 }
