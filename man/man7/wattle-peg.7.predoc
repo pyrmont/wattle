@@ -1,7 +1,7 @@
 ---
 Title: WATTLE-PEG(7)
 Authors: Michael Camilleri <mike@inqk.net>
-Date: 2026-12-01
+Date: 2026-12-07
 Project: Wattle
 Version: DEVEL
 ---
@@ -15,12 +15,18 @@ DESCRIPTION
 ===========
 
 A *parsing expression grammar*, or PEG, describes the syntax of a string of
-text. A PEG is written as Wattle data (usually quoted) and then passed to a PEG
-function to match against an input string.
+text. A PEG is written as a Wattle data structure and can be passed to a PEG
+function to find, capture and replace text in a string. If a grammar does not
+match the string, **peg/match** returns ``nil``.
 
 ````
-(peg/match '(seq "move " ($num :d+) "-" ($num :d+)) "move 3-7") ; => ![3 7]
-(peg/match '(seq "go " :d+) "stay")                             ; => nil
+; capture values with a matching string
+(def g1 '(seq "move " ($num :d+) " to " ($num :d+)))
+(peg/match g1 "move 3 to 7")  ; => ![3 7]
+
+; return nil with a non-matching string
+(def g2 '(seq "go " :d+))
+(peg/match g2 "stay")         ; => nil
 ````
 
 An important difference between PEGs and context-free grammars is that PEGs use
@@ -32,20 +38,27 @@ backtrack. The code
 (peg/match '(seq (any 1) "a") str)
 ````
 
-will never match any value of `str` because ``(any 1)`` consumes every byte.
-Matching operates on bytes, not characters.
+will never match any value of ``str`` because ``(any 1)`` consumes every byte,
+leaving no bytes left to match against ``"a"``.
 
 PATTERNS
 ========
 
-A grammar is constructed from combinations of *patterns*. In general, a pattern
-is *consuming*. This means that the PEG engine will advance through the bytes
-of the string by the number of bytes in the pattern.
+A grammar is constructed from one or more *patterns*. A grammar can have a
+single (unnamed) rule or it can consist of multiple rules. A single-rule
+grammar is one pattern. A multi-rule grammar is a map with keywords that name
+the rules as keys and patterns as values. Wattle starts matching a multi-rule
+grammar with the **:main** rule. Rules may refer to each other and to
+themselves.
+
+In general, a pattern is *consuming*. This means that the PEG engine will
+advance through the string by the number of bytes that the pattern matched.
+Wattle's PEG engine operates on bytes, not characters.
 
 The following patterns are recognised by Wattle:
 
 - ``"abc"``:
-  Matches the string "abc" exactly.
+  A string matches its bytes exactly. In this case, "abc".
 
 - _n_:
   A non-negative integer matches any _n_ bytes. A negative integer matches
@@ -60,14 +73,11 @@ The following patterns are recognised by Wattle:
   grammar described under `<DEFAULT RULES>`.
 
 - (_op_ _arg_ ...):
-  Applies the operator _op_. The operators are listed in the sections below.
+  Applies the operator _op_ to the arguments. The operators are listed in
+  `<OPERATORS>`.
 
 - (_n_ _patt_):
   Matches _patt_ exactly _n_ times.
-
-- ``{:main patt ...}``:
-  A grammar containing multiple rules. Each keyword names a rule, and matching
-  starts at **:main**.  Rules may refer to each other and to themselves.
 
 QUOTING
 =======
@@ -77,17 +87,17 @@ every symbol in the PEG stays a symbol. A function written inside a quoted PEG
 is therefore the symbol, not the function. So the following code
 
 ````
-(peg/match '(! ($ :d+) scan-number) "12")    ; ![scan-number]
+(peg/match '(! ($ :d+) scan-number) "12")  ; => ![scan-number]
 ````
 
-captures the string ``"12"`` using the _$_ operator but then replaces that
-value with the symbol ``scan-number`` using the _!_ operator.
+captures the string ``"12"`` using the **$** operator but then replaces that
+value with the symbol ``scan-number`` using the **!** operator.
 
-To instead convert the string to a number using the function *scan-number*, use
-`` ` `` and unquote it with ``~``:
+To instead convert the string to a number using the function **scan-number**,
+use `` ` `` and unquote it with ``~``:
 
 ````
-(peg/match `(! ($ :d+) ~scan-number) "12")   ; ![12]
+(peg/match `(! ($ :d+) ~scan-number) "12")  ; => ![12]
 ````
 
 A PEG may also be built with ordinary functions and bound with **def**. A
@@ -100,22 +110,47 @@ DEFAULT RULES
 These keywords are available in every PEG without explicit definition. Each
 matches one byte:
 
-- **:a**: an ASCII letter
-- **:d**: a decimal digit
-- **:h**: a hexadecimal digit
-- **:s**: whitespace: space, ``\t``, ``\r``, ``\n``, ``\0``, ``\f`` or ``\v``
-- **:w**: a letter or a digit
-- **:A**, **:D**, **:H**, **:S**, **:W**: any byte the lowercase rule does
+- **:a** - an ASCII letter
+- **:d** - a decimal digit
+- **:h** - a hexadecimal digit
+- **:s** - whitespace: space, ``\t``, ``\r``, ``\n``, ``\0``, ``\f`` or ``\v``
+- **:w** - a letter or a digit
+- **:A**, **:D**, **:H**, **:S**, **:W** - any byte the lowercase rule does
   not match
 
-A ``+`` suffix matches one or more, and a ``*`` suffix matches zero or more: In
-other words, ``:d+`` matches a run of digits, and ``:s*`` matches optional
-whitespace.
+Each default rule also has a form with a ``+`` suffix, which matches one or
+more bytes, and a form with a ``*`` suffix, which matches zero or more. So
+``:d+`` matches a run of digits, and ``:s*`` matches optional whitespace. The
+suffixes apply only to the default rules.
 
-MATCHING
-========
+OPERATORS
+=========
 
-An operator without a marker only matches.
+An *operator* is a symbol that instructs the PEG engine to perform an
+operation. Consistent with function calling in Wattle code, a PEG puts the
+operator in the first position in a tuple form. Zero or more arguments then
+follow the operator. Most arguments are patterns, meaning operators can be
+nested.
+
+If a grammar matches against an input string, **peg/match** returns a
+*results array* of *captures*. A capture is a value that the PEG engine adds to
+the results array as matching proceeds. The spelling of an operator's name
+shows what it does to the results array:
+
+- An operator with no ``$`` prefix and no ``!`` suffix matches text and adds
+  no captures of its own.
+- An operator with a ``$`` prefix adds a new capture.
+- An operator with a ``!`` suffix replaces the captures of its pattern.
+
+Many operators take an optional _tag_, a keyword under which the operator
+saves the capture it produces. The **ref** and **$ref** operators use the
+capture saved under a tag. A few operators also have a short name, given in
+their descriptions.
+
+Matching
+--------
+
+These operators match text and add no captures.
 
 - (**seq** _a_ _b_ ...):
   Matches each pattern in order.
@@ -139,10 +174,8 @@ An operator without a marker only matches.
   Matches _patt_ up to _n_ times.
 
 - (**rep** _n_ _patt_), (**rep** _min_ _max_ _patt_), (**rep** _count_ _patt_):
-  Matches _patt_ exactly _n_ times, or at least _min_ and at most _max_
-  times. A first argument that is not an integer is a pattern: **rep**
-  matches _count_ and then matches _patt_ as many times as the number that
-  _count_ captured.
+  Matches _patt_ exactly _n_ times, at least _min_ and at most _max_ times,
+  or the number of times that the pattern _count_ captured.
 
 - (**range** _r_ ...):
   Matches one byte in any of the ranges. Each range is represented by a
@@ -170,11 +203,10 @@ An operator without a marker only matches.
   defaults to 0. _patt_ does not consume. **>** is the same operator.
 
 - (**to** _patt_):
-  Advances to the position at which _patt_ begins. This means _patt_ does not
-  consume.
+  Advances to the position at which _patt_ begins. _patt_ does not consume.
 
 - (**thru** _patt_):
-  Advances to the position after _patt_. This means _patt_ does consume.
+  Advances to the position after _patt_. _patt_ consumes.
 
 - (**ref** _?tag_):
   Matches the text of the capture saved under _tag_, or of the last
@@ -192,16 +224,14 @@ An operator without a marker only matches.
   Splits the text at each match of _sep_ and matches _patt_ against each
   piece.
 
-CAPTURES
-========
+Capturing
+---------
 
-Most patterns consume text and capture nothing. A capture pushes a value onto
-the result array. An operator with a ``$`` prefix adds a new value to the
-result. The operators that take a _tag_ can also save the capture under that
-keyword for use with the **ref** and **$ref** operators.
+These operators add a new capture.
 
-- (**$** _patt_ _?tag_):
-  Captures the text that _patt_ matched, as a string.
+- (**$str** _patt_ _?tag_):
+  Captures the text that _patt_ matched, as a string. **$** is the same
+  operator.
 
 - (**$num** _patt_ _?base_ _?tag_):
   Captures the text that _patt_ matched, parsed as a number.
@@ -232,10 +262,11 @@ keyword for use with the **ref** and **$ref** operators.
   **$int-be** and **$uint-be** take the same arguments and capture an
   unsigned, a big-endian or an unsigned big-endian integer.
 
-CHANGING CAPTURES
-=================
+Changing Captures
+-----------------
 
-An operator with a ``!`` suffix replaces the captures its pattern produced.
+These operators change the captures or the tags that their pattern
+produced.
 
 - (**replace!** _patt_ _subst_ _?tag_):
   Replaces the captures of _patt_ with one value. A function _subst_ is
@@ -256,7 +287,7 @@ An operator with a ``!`` suffix replaces the captures its pattern produced.
   Concatenates the captures of _patt_ into one string.
 
 - (**group!** _patt_ _?tag_):
-  Captures the captures of _patt_ as one array.
+  Collects the captures of _patt_ into one array.
 
 - (**nth!** _i_ _patt_ _?tag_):
   Keeps only the capture of _patt_ at index _i_, counting from 0.
@@ -270,10 +301,10 @@ An operator with a ``!`` suffix replaces the captures its pattern produced.
 
 - (**drop-tags!** _patt_ _?tag_):
   Matches _patt_ and then removes the tags it saved, so **$ref** and **ref**
-  outside it cannot refer to them.
+  outside it cannot refer to them. With _tag_, removes only that tag.
 
-OTHER OPERATORS
-===============
+Errors and Debugging
+--------------------
 
 - (**error** _?patt_):
   Raises an error. With _patt_, raises only if _patt_ matches, with its
@@ -286,7 +317,7 @@ OTHER OPERATORS
 FUNCTIONS
 =========
 
-The functions have these signatures:
+Wattle provides the following PEG-related functions:
 
 ````
 (peg/match peg text)
@@ -309,7 +340,7 @@ Every function accepts a PEG source or a compiled PEG. Matching starts at
 byte _start_, which defaults to 0.
 
 - **peg/match**:
-  Returns the array of captures, or ``nil`` if the text does not match.
+  Returns the results array, or ``nil`` if the text does not match.
 
 - **peg/find**:
   Returns the first index at which the PEG matches, or ``nil``.
@@ -319,13 +350,13 @@ byte _start_, which defaults to 0.
 
 - **peg/replace**, **peg/replace-all**:
   Replace the first or every match with _subst_ and return a buffer. A
-  function _subst_ is called with the matched text followed by the
-  captures. ``nil`` removes the match.
+  function _subst_ is called with the matched text followed by each
+  capture as a separate argument. ``nil`` removes the match.
 
 - **peg/compile**:
   Compiles a PEG for repeated use.
 
-A compiled PEG also has the methods **:match**, **:find**, **:find-all**,
+A compiled PEG responds to the methods **:match**, **:find**, **:find-all**,
 **:replace** and **:replace-all**, as in ``(:match peg text)``.
 
 EXAMPLES
@@ -335,7 +366,7 @@ Capture every integer in a line, signed or not:
 
 ````
 (def ints '(any (alt ($num (seq (? "-") :d+)) 1)))
-(peg/match ints "x=10, y=-3")          ; ![10 -3]
+(peg/match ints "x=10, y=-3")  ; => ![10 -3]
 ````
 
 Parse a list of points into arrays:
@@ -346,8 +377,7 @@ Parse a list of points into arrays:
     :point (group! (seq :num "," :num))
     :main (seq :point (any (seq " -> " :point)) -1)})
 
-(peg/match path "498,4 -> 498,6 -> 496,6")
-; ![![498 4] ![498 6] ![496 6]]
+(peg/match path "498,4 -> 498,6 -> 496,6")  ; => ![![498 4] ![498 6] ![496 6]]
 ````
 
 Build a value from the captures with a function:
@@ -357,42 +387,40 @@ Build a value from the captures with a function:
   `(! (seq ($num :d+) "-" ($num :d+))
       ~(fn [lo hi] {:lo lo :hi hi})))
 
-(peg/match range-peg "2-4")            ; ![{:hi 4 :lo 2}]
+(peg/match range-peg "2-4")  ; => ![{:hi 4 :lo 2}]
 ````
 
 Map words to values with a map:
 
 ````
-(def dir '(some (alt (! ($ (alt "up" "down")) {"up" -1 "down" 1}) 1)))
-(peg/match dir "up down down")         ; ![-1 1 1]
+(def dir '(some (alt (! ($ (alt "up" "down")) {"up" -1 "down" 1})
+                     1)))
+(peg/match dir "up down down")  ; => ![-1 1 1]
 ````
 
 Record the line and column of each ``#`` in a grid:
 
 ````
 (def cells
-  `(any (alt (seq (! (seq ($line) ($col)) ~(fn [l c] [l c])) "#") 1)))
+  `(any (alt (seq (! (seq ($line) ($col)) ~(fn [l c] [l c])) "#")
+             1)))
 
-(peg/match cells "..#\n#..")           ; ![[1 3] [2 1]]
+(peg/match cells "..#\n#..")  ; => ![[1 3] [2 1]]
 ````
 
 Find the start of every match:
 
 ````
-(peg/find-all '(seq "mul(" :d+ "," :d+ ")") "xmul(2,4)mul(3,7)")
-; ![1 9]
+(peg/find-all '(seq "mul(" :d+ "," :d+ ")") "xmul(2,4)mul(3,7)")  ; => ![1 9]
 ````
 
 Split a line on whitespace:
 
 ````
-(peg/match '(split :s+ ($ :S+)) "a  b c")   ; !["a" "b" "c"]
+(peg/match '(split :s+ ($ :S+)) "a  b c")  ; => !["a" "b" "c"]
 ````
 
 SEE ALSO
 ========
 
 `wattle(1)`, `wattle(7)`
-
-The REPL's ``(doc peg/match)`` describes **peg/match**, and
-``(doc default-peg-grammar)`` the default rules.
