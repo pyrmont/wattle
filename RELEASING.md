@@ -12,14 +12,19 @@ The commands below use `0.1.0` as the example version. They need `wattle` and
 `predoc` on the PATH.
 
 `res/repo/release.wattle` runs these steps. After the Unreleased section of
-`CHANGELOG.md` is edited (step 2), `prepare` runs steps 1 to 5:
+`CHANGELOG.md` is edited (step 2), `prepare` runs steps 3 to 5:
 
 ```console
 $ wattle res/repo/release.wattle prepare 0.1.0
 ```
 
-It stops when the draft release exists. After the draft is reviewed and
-published, `finish` runs step 6:
+It does not wait for the test workflow before the release commit or run
+`zig build test` locally. It pushes the release commit and the tag together,
+runs the release workflow, and waits for that workflow and for the test
+workflow on the release commit. A failed test run means the draft is not to be
+published. A failed website deploy is reported and does not stop the script.
+
+After the draft is reviewed and published, `finish` runs step 6:
 
 ```console
 $ wattle res/repo/release.wattle finish 0.1.0

@@ -205,11 +205,13 @@ wattle res/repo/release.wattle prepare 0.1.0
 wattle res/repo/release.wattle finish 0.1.0
 ```
 
-`prepare` runs steps 1 to 5 and stops when the draft release exists. `finish`
-checks that the release is published and runs step 6. Both stop at the first
-failed step. When `HEAD` is the release commit, `prepare` starts at the push
-that follows that commit, so a run stopped by a failed workflow can be
-repeated.
+`prepare` sets the version, builds, commits and tags, then pushes the commit
+and the tag together and runs the release workflow. It waits for that
+workflow and for the test workflow on the release commit, and stops when the
+draft release exists. A failed website deploy is reported and does not stop
+it. `finish` checks that the release is published and runs step 6. Both stop
+at the first other failed step. When `HEAD` is the release commit, `prepare`
+starts at the tag.
 
 ### Source conversion
 

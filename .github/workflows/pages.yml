@@ -35,7 +35,7 @@ concurrency:
 
 env:
   ECSTATIC_VERSION: v0.1.1
-  PREDOC_VERSION: v0.6.0
+  PREDOC_VERSION: v0.6.1
 
 jobs:
   deploy:

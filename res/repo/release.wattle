@@ -5,19 +5,29 @@
 ;   wattle res/repo/release.wattle prepare 0.1.0
 ;   wattle res/repo/release.wattle finish 0.1.0
 ;
-; `prepare` checks that the tree is ready, pushes `master` and waits for the
-; test workflow, sets the version with `version.wattle`, tests the build,
-; commits the version files, pushes and waits again, tags the commit, pushes
-; the tag and runs the release workflow. It stops when that workflow has
-; created the draft release, which is reviewed and published by hand.
+; `prepare` checks that the tree is ready, sets the version with
+; `version.wattle`, builds and checks the version the build reports, commits
+; the version files and tags the commit. It then pushes `master` and the tag,
+; runs the release workflow, and waits for that workflow and for the test
+; workflow on the release commit. The draft release that the release workflow
+; creates is reviewed and published by hand.
+;
+; The tests run once, on GitHub: the release commit changes only version
+; strings, so its test run covers the code being released. A failed test run
+; stops the script with the commit and the tag already pushed, and the draft
+; release is not to be published.
+;
+; A failed job of the release workflow stops the script, except a failed
+; website deploy, which is reported. The deploy is a job of its own whose name
+; begins with `pages /`, and the draft release does not depend on it.
 ;
 ; `finish` checks that the release is published, returns the tree to `DEVEL`,
 ; commits the change and pushes `master`.
 ;
 ; Each step stops the script when it fails, and changed files stay in the
 ; working tree. When `HEAD` is already the release commit, `prepare` resumes
-; after it, so a run stopped by a failed workflow can be repeated. The script
-; needs `git`, `gh`, `zig`, `predoc` and `wattle` on the PATH.
+; after it. The script needs `git`, `gh`, `zig`, `predoc` and `wattle` on the
+; PATH.
 
 (import ../common :as tools)
 
@@ -72,47 +82,44 @@
     (string/trim (string/slice text start end))))
 
 (defn- latest-run
-  "Returns `[id status conclusion]` for the most recent run of `workflow`
-  that matches `filter`, a string of extra `gh run list` arguments, or nil when
-  there is none."
+  "Returns the id of the most recent run of `workflow` that matches `filter`,
+  a string of extra `gh run list` arguments, or nil when there is none."
   [workflow filter]
-  (def line (capture (string "gh run list --workflow " workflow " " filter
-                             " --limit 1 --json databaseId,status,conclusion"
-                             " --jq '.[] | \"\\(.databaseId) \\(.status) \\(.conclusion)\"'")))
-  (unless (empty? line)
-    (string/split " " line)))
+  (def id (capture (string "gh run list --workflow " workflow " " filter
+                           " --limit 1 --json databaseId --jq '.[].databaseId'")))
+  (unless (empty? id) id))
 
-(defn- watch-run
-  "Waits for the run `id` to complete. Stops the script when it fails."
-  [id]
-  (run "gh" "run" "watch" id "--exit-status" "--interval" "30"))
-
-(defn- wait-for-tests
-  "Waits for the test workflow run for the commit `sha` to succeed. The run
-  is looked for for up to three minutes, because GitHub starts it a few
-  seconds after the push."
-  [sha]
-  (step "Waiting for the test workflow on " (string/slice sha 0 7))
-  (var found nil)
+(defn- await-run
+  "Returns the id of the first run of `workflow` that matches `filter` and is
+  not `before`. The run is looked for for up to three minutes, because GitHub
+  starts it a few seconds after the push or dispatch."
+  [workflow filter before]
+  (var id nil)
   (var tries 0)
-  (while (and (not found) (< tries 36))
-    (set found (latest-run "test.yml" (string "--commit " sha " --event push")))
-    (unless found
-      (++ tries)
-      (ev/sleep 5)))
-  (unless found (fail "no test workflow run started for " sha))
-  (def [id status conclusion] found)
-  (if (and (= "completed" status) (= "success" conclusion))
-    (print "run " id " already succeeded")
-    (watch-run id)))
+  (while (and (not id) (< tries 36))
+    (def found (latest-run workflow filter))
+    (if (and found (not= found before))
+      (set id found)
+      (do (++ tries) (ev/sleep 5))))
+  (unless id (fail "no " workflow " run started"))
+  id)
+
+(defn- failed-jobs
+  "Waits for the run `id` to complete and returns the names of its jobs that
+  did not succeed or get skipped."
+  [id]
+  (os/execute ["gh" "run" "watch" id "--interval" "30"] :p)
+  (def out (capture (string "gh run view " id " --json jobs --jq "
+                            "'.jobs[] | select(.conclusion != \"success\" and "
+                            ".conclusion != \"skipped\") | .name'")))
+  (filter #(not (empty? $)) (string/split "\n" out)))
 
 (defn- prepare [version]
   (def tag (string "v" version))
   (def title (string "Prepare for " tag " release"))
   (check-branch)
   (check-clean)
-  (def resuming (= title (head-subject)))
-  (unless resuming
+  (unless (= title (head-subject))
     (when (capture (string "git rev-parse -q --verify refs/tags/" tag) true)
       (fail "the tag " tag " already exists"))
     (def entries (unreleased-entries))
@@ -120,14 +127,10 @@
       (fail "CHANGELOG.md has no Unreleased section"))
     (when (empty? entries)
       (fail "the Unreleased section of CHANGELOG.md is empty"))
-    (step "Pushing master")
-    (run "git" "push" "origin" "master")
-    (wait-for-tests (head-sha))
     (step "Setting the version to " version)
     (run "wattle" (string tools/root "/res/repo/version.wattle") version)
-    (step "Testing the release build")
+    (step "Building")
     (run "git" "diff" "--check")
-    (run "zig" "build" "test")
     (run "zig" "build")
     (def reported (capture "zig-out/bin/wattle --version"))
     (unless (= version reported)
@@ -135,29 +138,35 @@
     (step "Committing the release")
     (run "git" "add" "build.zig" "build.zig.zon" "CHANGELOG.md" "README.md" "man")
     (run "git" "commit" "-m" title))
-  (step "Pushing the release commit")
-  (run "git" "push" "origin" "master")
-  (wait-for-tests (head-sha))
+  (def sha (head-sha))
   (step "Tagging " tag)
   (def tagged (capture (string "git rev-parse -q --verify refs/tags/" tag "^{commit}") true))
   (cond
     (nil? tagged) (run "git" "tag" tag)
-    (not= tagged (head-sha)) (fail "the tag " tag " exists and is not HEAD"))
-  (run "git" "push" "origin" tag)
+    (not= tagged sha) (fail "the tag " tag " exists and is not HEAD"))
+  (step "Pushing master and " tag)
+  (run "git" "push" "origin" "master" tag)
   (step "Running the release workflow")
-  (def filter "--event workflow_dispatch")
-  (def before (first (or (latest-run "release.yml" filter) [nil])))
+  (def dispatch "--event workflow_dispatch")
+  (def before (latest-run "release.yml" dispatch))
   (run "gh" "workflow" "run" "release.yml" "-f" (string "version=" tag))
-  (var id nil)
-  (var tries 0)
-  (while (and (not id) (< tries 36))
-    (def found (first (or (latest-run "release.yml" filter) [nil])))
-    (if (and found (not= found before))
-      (set id found)
-      (do (++ tries) (ev/sleep 5))))
-  (unless id (fail "the release workflow run did not start"))
-  (watch-run id)
+  (def release-id (await-run "release.yml" dispatch before))
+  (def test-id (await-run "test.yml" (string "--commit " sha " --branch master") nil))
+  (step "Waiting for the release workflow (run " release-id ")")
+  (def release-failed (failed-jobs release-id))
+  (def deploy-failed (filter #(string/has-prefix? "pages /" $) release-failed))
+  (def other-failed (filter #(not (string/has-prefix? "pages /" $)) release-failed))
+  (unless (empty? other-failed)
+    (fail "the release workflow failed: " (string/join ", " other-failed)))
+  (step "Waiting for the test workflow (run " test-id ")")
+  (def test-failed (failed-jobs test-id))
+  (unless (empty? test-failed)
+    (fail "the test workflow failed on " tag ": " (string/join ", " test-failed)
+          "\nDo not publish the draft release."))
   (def url (capture (string "gh release view " tag " --json url --jq .url")))
+  (unless (empty? deploy-failed)
+    (print "\nThe website deploy failed. Rerun it with:")
+    (print "  gh run rerun " release-id " --failed"))
   (print "\nThe draft release is at " url)
   (print "Review and publish it, then run:")
   (print "  wattle res/repo/release.wattle finish " version))
