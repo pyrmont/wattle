@@ -285,11 +285,16 @@ links in [`res/examples/native-events/`](res/examples/native-events/).
 Each Wattle release includes a binary, `wattle`, that can be used to run
 programs written in Wattle as well as build compiled programs.
 
-`wattle` is documented in the `wattle.1` man page, and each subcommand is
-documented with a page of its own (e.g.`wattle-build.1`). A brief overview of
-the language is in the `wattle.7` man page. All man pages are generated from
-[Predoc][] files that are included in `man/man1/` and `man/man7/`. The files
-are installed to `<prefix>/share/man`.
+The documentation for the latest release is on the [Wattle website][website].
+It covers the `wattle` command, each of its subcommands and an overview of the
+language.
+
+The same content is in the man pages included with each release. `wattle` is
+documented in the `wattle.1` man page, and each subcommand is documented with a
+page of its own (e.g. `wattle-build.1`). The overview of the language is in the
+`wattle.7` man page. All man pages are generated from [Predoc][] files that are
+included in `man/man1/` and `man/man7/`. The files are installed to
+`<prefix>/share/man`.
 
 Documentation about bindings is available in the REPL. Use the `(doc
 symbol-name)` macro to get API documentation for symbols in the core library.
@@ -346,4 +351,5 @@ details.
 [musl]: https://musl.libc.org
 [Predoc]: https://pyrmont.github.io/predoc
 [releases]: https://github.com/pyrmont/wattle/releases
+[website]: https://pyrmont.github.io/wattle
 [Zig]: https://ziglang.org
