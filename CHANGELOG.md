@@ -5,6 +5,12 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Accept a set in `vec`. The elements appear in the vector in iteration order.
+- Show how to collect a fiber's remaining values with `(seq [x :in fiber] x)`
+  in the error for a fiber passed where an indexed value is expected. This
+  includes splicing and the final argument of `apply`.
+- Accept `:winch` in `os/sigaction` and `os/proc-kill` on platforms with
+  `SIGWINCH`. A terminal program can now handle window size changes.
 - Report 128 plus the signal number from `os/execute` and `os/proc-wait` on
   Linux when a child is killed by a signal that dumps core, such as SIGSEGV.
   The result was 128.
