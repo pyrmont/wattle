@@ -298,6 +298,15 @@ lists every raising function that reaches a report through a C-ABI function,
 and prints "no raising caller reaches a report" on a clean tree. Run it for
 every change to raising code.
 
+## Indexed arguments
+
+`vec` converts a set to a vector in iteration order. A fiber is not an
+indexed value. Passing one to `vec`, splicing it or using it as the final
+argument of `apply` raises an error without advancing the fiber.
+
+For a fiber `f`, `(seq [x :in f] x)` collects the remaining values in an
+array. The values are available for repeated use through that array.
+
 ## Binding documentation
 
 A binding's entry table stores documentation under `:doc` and `:sigs`. `:doc`

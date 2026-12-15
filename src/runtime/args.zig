@@ -1734,10 +1734,17 @@ pub fn panicDictionary(x: repr.Value, n: i32, also: repr.TagSet) raise.Error {
 ///
 /// `x` is the value in slot `n`, and `also` is the other types the site
 /// accepts, empty where it reads an indexed value alone. The refusal names
-/// `indexed value` where `panicType` would name array, vector and tuple.
+/// `indexed value` where `panicType` would name array, vector and tuple. A
+/// fiber's refusal ends with `fiber_hint`.
 pub fn panicIndexed(x: repr.Value, n: i32, also: repr.TagSet) raise.Error {
-    return pp_format.panicf("bad slot #%d, expected %K, got %v", .{ n, also.with(repr.TagSet.indexed), x });
+    const expected = also.with(repr.TagSet.indexed);
+    if (repr.checkType(x, .fiber))
+        return pp_format.panicf("bad slot #%d, expected %K, got %v " ++ fiber_hint, .{ n, expected, x });
+    return pp_format.panicf("bad slot #%d, expected %K, got %v", .{ n, expected, x });
 }
+
+/// The error suffix for a fiber in place of an indexed value.
+pub const fiber_hint = "(use (seq [x :in fiber] x) to collect its remaining values)";
 
 /// The wrong type in a slot.
 ///

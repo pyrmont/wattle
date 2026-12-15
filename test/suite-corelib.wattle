@@ -660,4 +660,18 @@
            (get (protect (array/slice)) 1))
         "and the refusal names the slot it did not get")
 
+(let [f (drop 1 ["a" "b" "c" "d"])
+      hint " (use (seq [x :in fiber] x) to collect its remaining values)"
+      message (string "expected indexed value, got " f hint)]
+  (assert (= "b" (resume f)) "the first value after drop")
+  (assert (= [false (string "bad slot #0, " message)] (protect (vec f)))
+          "vec suggests seq for a fiber")
+  (assert (= [false (string "bad slot #1, " message)] (protect (string/join " " f)))
+          "string/join suggests seq for a fiber")
+  (assert (= [false message] (protect (vector |f))) "splice suggests seq for a fiber")
+  (assert (= [false message] (protect (apply vector f))) "apply suggests seq for a fiber")
+  (def remaining (seq [x :in f] x))
+  (assert (= ["c" "d"] (vec remaining)) "the errors leave the remaining values unread")
+  (assert (= "c d" (string/join " " remaining)) "the array can be read again"))
+
 (end-suite)

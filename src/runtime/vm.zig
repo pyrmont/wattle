@@ -1196,6 +1196,11 @@ pub fn runVm(fiber_in: *fibers.Fiber, in: repr.Value) raise.Error!abi.Signal {
             var source = try args_core.chunks(spliced);
             if (source) |*it| {
                 try fibers.pushChunks(fiber, it);
+            } else if (repr.checkType(spliced, .fiber)) {
+                return try self.raisef("expected %K, got %v " ++ args_core.fiber_hint, .{
+                    repr.TagSet.indexed,
+                    spliced,
+                });
             } else {
                 return try self.raisef("expected %K, got %v", .{
                     repr.TagSet.indexed,

@@ -17,6 +17,10 @@
 (assert (deep= ![[:a 1] [:b 2]] (sort (vec {:a 1 :b 2})))
         "vec of a map is its entries")
 (assert (= [] (vec {})) "vec of an empty map")
+(assert (= [] (vec #{})) "vec of an empty set")
+(let [s (hash-set |(range 100))]
+  (assert (= (vector |(seq [x :in s] x)) (vec s))
+          "vec preserves set iteration order"))
 
 ; Reading
 
