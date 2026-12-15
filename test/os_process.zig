@@ -161,6 +161,7 @@ fn theSignalLookup() void {
     expect(os_process.signalIndex("int", 3) == 1);
     expect(os_process.signalIndex("segv", 4) == 5);
     expect(os_process.signalIndex("xfsz", 4) == 27);
+    expect(os_process.signalIndex("winch", 5) == 28);
 
     // Only whole names match.
     expect(os_process.signalIndex("kil", 3) == -1);

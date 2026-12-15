@@ -1121,7 +1121,7 @@ fn theSignalTable() void {
     harness.inFiber(env,
         \\(def null (file/open "/dev/null" :w))
         \\(defn sleeper [] (os/spawn ["/bin/sleep" "30"] :p {:out null :err null}))
-        \\(each sig [:int :term :hup :usr1 :usr2 :alrm :chld :cont]
+        \\(each sig [:int :term :hup :usr1 :usr2 :alrm :chld :cont :winch]
         \\  (def p (sleeper))
         \\  (def res (protect (os/proc-kill p false sig)))
         \\  (assert (first res) (string "signal " sig " resolves to a number"))

@@ -143,7 +143,9 @@ const proc_type = abstract_type.define(Proc, .{
 ///
 /// Each name is its signal's own, lower-cased with the `SIG` dropped, which is
 /// the rule every one of them follows: `vtalrm` for `SIGVTALRM`, and no alias
-/// for the `vtlarm` this list once had.
+/// for the `vtlarm` this list once had. `winch` is outside POSIX.1 but defined
+/// by Linux, macOS and the BSDs, and is listed for terminal programs that
+/// redraw when the window changes size.
 const signal_names = [_][:0]const u8{
     "kill",
     "int",
@@ -173,17 +175,18 @@ const signal_names = [_][:0]const u8{
     "vtalrm",
     "xcpu",
     "xfsz",
+    "winch",
 };
 
 /// The header names, reached by position through `signalIndex` so that the two
 /// halves cannot disagree about the order, and the number each position has on
 /// this platform, or -1 where the headers define none.
 const signal_number_names = [_][:0]const u8{
-    "SIGKILL", "SIGINT",    "SIGABRT", "SIGFPE",  "SIGILL",  "SIGSEGV",
-    "SIGTERM", "SIGALRM",   "SIGHUP",  "SIGPIPE", "SIGQUIT", "SIGUSR1",
-    "SIGUSR2", "SIGCHLD",   "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN",
-    "SIGTTOU", "SIGBUS",    "SIGPOLL", "SIGPROF", "SIGSYS",  "SIGTRAP",
-    "SIGURG",  "SIGVTALRM", "SIGXCPU", "SIGXFSZ",
+    "SIGKILL", "SIGINT",    "SIGABRT", "SIGFPE",  "SIGILL",   "SIGSEGV",
+    "SIGTERM", "SIGALRM",   "SIGHUP",  "SIGPIPE", "SIGQUIT",  "SIGUSR1",
+    "SIGUSR2", "SIGCHLD",   "SIGCONT", "SIGSTOP", "SIGTSTP",  "SIGTTIN",
+    "SIGTTOU", "SIGBUS",    "SIGPOLL", "SIGPROF", "SIGSYS",   "SIGTRAP",
+    "SIGURG",  "SIGVTALRM", "SIGXCPU", "SIGXFSZ", "SIGWINCH",
 };
 
 const signal_numbers: [signal_number_names.len]i32 = blk: {
