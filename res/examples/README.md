@@ -83,6 +83,7 @@ client.
 | [`native-events`](native-events/)         | a Zig module that schedules work on the event loop    |
 | [`native-consumer`](native-consumer/)     | a separate package that builds a module and a program |
 | [`native-executable`](native-executable/) | a program, the runtime and a module in one executable |
+| [`native-pkg`](native-pkg/)               | a module that imports a module from a Zig package     |
 
 ## Wattle on the web
 

@@ -127,6 +127,42 @@
   (refuses {:libs [(lib :c-flags [:x])]} ":c-flags must hold non-empty strings, not :x")
   (refuses {:libs [(slib :c-sources ["a.c"])]} "lib 0 (u): :c-sources is not a key of a :source lib"))
 
+(deftest pkgs
+  (def pkg {:name "p" :url "https://example.org/p.tar.gz" :hash "p-1.0.0-AAAA"})
+  (defn- with-pkgs [pkgs & libs] {:pkgs pkgs :libs (if (empty? libs) [(lib)] (vec libs))})
+  (is (nil? (refusal (with-pkgs [pkg (assoc pkg :name "q") {:name "r" :path "../r"}]))))
+  (is (nil? (refusal (with-pkgs [(assoc pkg :args {:simd false :n 3 :mode :fast :s "x"})]))))
+  (refuses (with-pkgs {}) "info.edn: :pkgs must be a vector")
+  (refuses (with-pkgs [3]) "info.edn: pkg 0 must be a map")
+  (refuses (with-pkgs [(assoc pkg :name "a b")]) "pkg 0 (a b): :name may hold only letters, digits")
+  (refuses (with-pkgs [(assoc pkg :name "wattle")]) "pkg 0 (wattle): :name cannot be wattle")
+  (refuses (with-pkgs [pkg pkg]) "pkg 1 (p): :name is already used by pkg 0")
+  (refuses (with-pkgs [(assoc pkg :ref "main")]) "pkg 0 (p): :ref is not a key of a pkg")
+  (refuses (with-pkgs [{:name "p"}]) "pkg 0 (p): :url or :path is required")
+  (is (nil? (refusal (with-pkgs [(dissoc pkg :hash)]))))
+  (refuses (with-pkgs [(assoc pkg :hash "")]) "pkg 0 (p): :hash must be a non-empty string")
+  (refuses (with-pkgs [(assoc pkg :path "p")]) "pkg 0 (p): :path is in place of :url and :hash")
+  (refuses (with-pkgs [{:name "p" :path ""}]) "pkg 0 (p): :path must be a non-empty string")
+  (refuses (with-pkgs [(assoc pkg :args [])]) "pkg 0 (p): :args must be a map")
+  (refuses (with-pkgs [(assoc pkg :args {"simd" false})]) ":args must have keywords as keys, not \"simd\"")
+  (refuses (with-pkgs [(assoc pkg :args {:x 1.5})]) ":args must have booleans, integers, strings or keywords as values, not 1.5"))
+
+(deftest native-imports
+  (def pkgs [{:name "p" :path "p"}])
+  (defn- imports [& vals] {:pkgs pkgs :libs [(lib :imports (vec vals))]})
+  (is (nil? (refusal (imports {:pkg "p" :module "m"} {:pkg "p" :module "n"}))))
+  (is (nil? (refusal {:libs [(lib :imports [])]})))
+  (refuses {:pkgs pkgs :libs [(lib :imports {})]} "lib 0 (z): :imports must be a vector of maps")
+  (refuses (imports "p") "lib 0 (z): :imports must hold maps, not \"p\"")
+  (refuses (imports {:pkg "p" :module "m" :as "x"}) "lib 0 (z): :as is not a key of an import")
+  (refuses (imports {:module "m"}) ":pkg of an import must be a non-empty string, not nil")
+  (refuses (imports {:pkg "p"}) ":module of an import must be a non-empty string, not nil")
+  (refuses (imports {:pkg "q" :module "m"}) "lib 0 (z): :imports names pkg q, which :pkgs does not declare")
+  (refuses {:libs [(lib :imports [{:pkg "p" :module "m"}])]} ":imports names pkg p, which :pkgs does not declare")
+  (refuses (imports {:pkg "p" :module "wattle"}) ":imports cannot import wattle")
+  (refuses (imports {:pkg "p" :module "m"} {:pkg "p" :module "m"}) "lib 0 (z): :imports imports m twice")
+  (refuses {:pkgs pkgs :libs [(slib :imports [])]} "lib 0 (u): :imports is not a key of a :source lib"))
+
 (deftest man-sections
   (is (nil? (refusal {:docs [(man :files ["a.1" "b.9" "c.d.5"])]})))
   (refuses {:docs [(man :files ["a.txt"])]}
@@ -300,6 +336,54 @@
   ; A lib without C has no C fields.
   (is (not (has (get (build/zig-files blueshift :exe gen-opts) :build) "c_sources")))
   (is (not (has (get (build/zig-files blueshift :lib gen-opts) :build) "link_libc"))))
+
+(deftest zig-files-imports
+  (def info {:pkgs [{:name "vtp" :url "https://example.org/vtp.tar.gz" :hash "vtp-1.0.0-AAAA"
+                     :args {:simd false :mode :fast :n 3 :s "a\"b"}}
+                    {:name "loc" :path "deps/loc"}
+                    {:name "abs" :path "/opt/abs"}
+                    {:name "unused" :path "unused"}]
+             :exes [(exe)]
+             :libs [(lib :root "z.zig" :for ["a"]
+                         :imports [{:pkg "vtp" :module "vt-mod"} {:pkg "loc" :module "loc"}
+                                   {:pkg "abs" :module "abs"}])]})
+  (def files (build/zig-files info :exe gen-opts))
+  (def exe-text (get files :build))
+  (is (has exe-text
+           (string "            .{ .name = \"z\", .root = .{ .cwd_relative = \"/proj/z.zig\" }"
+                   ", .imports = &.{ .{ .name = \"vt-mod\", .owner = b, .module = &import0 }"
+                   ", .{ .name = \"loc\", .owner = b, .module = &import1 }"
+                   ", .{ .name = \"abs\", .owner = b, .module = &import2 } } },\n")))
+  ; The args are in the order of their names.
+  (is (has exe-text
+           (string "\nfn import0(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {\n"
+                   "    return b.dependency(\"vtp\", .{ .target = target, .optimize = optimize"
+                   ", .@\"mode\" = .@\"fast\", .@\"n\" = 3, .@\"s\" = \"a\\\"b\", .@\"simd\" = false })"
+                   ".module(\"vt-mod\");\n}\n")))
+  (is (has exe-text "    return b.dependency(\"loc\", .{ .target = target, .optimize = optimize }).module(\"loc\");\n"))
+  ; The zon declares the pkgs that are imported, in the order of :pkgs, with a
+  ; :path relative to :gen.
+  (def zon (get files :zon))
+  (is (has zon
+           (string "        .@\"vtp\" = .{ .url = \"https://example.org/vtp.tar.gz\", .hash = \"vtp-1.0.0-AAAA\" },\n"
+                   "        .@\"loc\" = .{ .path = \"../../deps/loc\" },\n"
+                   "        .@\"abs\" = .{ .path = \"../../../opt/abs\" },\n"
+                   "    },\n")))
+  (is (not (has zon "unused")))
+  (is (= [] (get files :unhashed)))
+  ; A pkg with no :hash is declared by :url alone and listed under :unhashed.
+  (def bare {:name "vtp" :url "https://example.org/vtp.tar.gz"})
+  (def unhashed (build/zig-files (assoc info :pkgs [bare (get (get info :pkgs) 1) (get (get info :pkgs) 2)])
+                                 :lib gen-opts))
+  (is (has (get unhashed :zon) "        .@\"vtp\" = .{ .url = \"https://example.org/vtp.tar.gz\" },\n"))
+  (is (= [bare] (get unhashed :unhashed)))
+  (def lib-text (get (build/zig-files info :lib gen-opts) :build))
+  (is (has lib-text "    mod0.addImport(\"vt-mod\", import0(b, target, optimize));\n"))
+  (is (has lib-text "    mod0.addImport(\"abs\", import2(b, target, optimize));\n"))
+  ; A build without imports declares no pkgs and no functions.
+  (def plain (assoc info :libs [(lib :root "z.zig" :for ["a"])]))
+  (is (not (has (get (build/zig-files plain :exe gen-opts) :build) "fn import")))
+  (is (not (has (get (build/zig-files plain :lib gen-opts) :zon) "vtp"))))
 
 (deftest zig-files-web
   (def info {:exes [{:type :web :name "page" :entry "app/main.wattle"}]})

@@ -83,6 +83,10 @@ describing the project. These are its keys:
   A vector describing sources copied into the project by
   ``wattle deps vendor``. See `wattle-dependencies(7)`.
 
+- ``:pkgs``:
+  A vector of Zig package declarations that native libraries import. See
+  `<PACKAGES>`.
+
 Each key is optional. Commands that read artifact declarations require at
 least one of ``:exes``, ``:libs`` or ``:docs``. An omitted artifact vector is
 empty. Application installation requires ``:name`` and ``:group``.
@@ -153,6 +157,15 @@ The library types are:
   configuration header that depends on the target is a file in an include
   directory; nothing generates one.
 
+  A native library may also import modules from Zig packages. ``:imports`` is
+  a vector of maps, each with ``:pkg``, the name of a package declared in
+  ``:pkgs``, and ``:module``, the name of a module that package exposes. The
+  Zig root imports the module by that name with ``@import``. A library cannot
+  import the same module twice or import a module named ``wattle``. The
+  modules are compiled into the shared library that ``wattle build lib``
+  produces and into each executable whose ``:for`` names the library. See
+  `<PACKAGES>`.
+
 - ``:remote``:
   A library from another project. It requires ``:url`` and ``:hash``, and may
   have ``:ref`` for a Git repository. The source project's info file must
@@ -168,6 +181,61 @@ name in the project.
 
 ``wattle build exe`` will build the source and remote libraries that specify
 the executable using ``:for``.
+
+PACKAGES
+========
+
+Each entry of ``:pkgs`` declares a Zig package that native libraries import
+with ``:imports``. A package is fetched by ***zig*** when a native artifact is
+built and is not copied into the project. Each declaration is a map with
+these keys:
+
+- ``:name``:
+  The package name, consisting of letters, digits, ``_`` and ``-``. Every
+  declaration in ``:pkgs`` must have a different name.
+
+- ``:url`` and ``:hash``:
+  The URL of the package, a tarball or a Git repository, and its Zig package
+  hash. A build of a package that has a ``:url`` and no ``:hash`` fetches the
+  package, prints its hash and fails. The fetch does not change the global
+  Zig cache.
+
+- ``:path``:
+  A directory holding the package, in place of ``:url`` and ``:hash``. A
+  relative path is relative to the project. The directory may be outside the
+  project.
+
+- ``:args``:
+  An optional map of the package's build options. Each key is a keyword
+  naming an option, and each value is a boolean, an integer, a string or a
+  keyword. A keyword value names one value of an enumeration option.
+
+A package is built for the target and optimization mode of each artifact
+that imports it, so its build takes the ``target`` and ``optimize`` options,
+as a package made by ``zig init`` does. A native executable built for another target also builds
+the package for the host, where its native libraries are loaded to compile
+the program. Libraries that a package links, including the C++ standard
+library, are linked into the executable, statically where the executable is
+static.
+
+A ``:remote`` library may import packages. The packages it imports are
+declared in its source project's info file, and are added to those of the
+project that fetches it. A package of the same name must then have the same
+declaration in both.
+
+For example, a native library that imports a module from a fetched package:
+
+````
+{:name "term"
+ :pkgs [{:name "vtparse"
+         :url "https://example.org/vtparse-1.0.0.tar.gz"
+         :hash "vtparse-1.0.0-AAAAAJ8hBgB..."
+         :args {:simd false}}]
+ :libs [{:type :native
+         :name "vt"
+         :root "native/vt.zig"
+         :imports [{:pkg "vtparse" :module "vtparse"}]}]}
+````
 
 DOCUMENTATION
 =============

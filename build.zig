@@ -339,6 +339,38 @@ pub const ExecutableNative = struct {
     c_includes: []const std.Build.LazyPath = &.{},
     /// Flags for the C compiler, applied to every file of `c_sources`.
     c_flags: []const []const u8 = &.{},
+    /// Zig modules the module's source imports, from packages of the
+    /// consumer's build.zig.zon.
+    imports: []const NativeImport = &.{},
+};
+
+/// A Zig module that a native module's source imports by `name`.
+///
+/// `module` is called with `owner` once for each compilation of the native:
+/// the host shared library and the target object of `wattleExecutable`. A
+/// cross build therefore has one instance of the package for each target.
+/// `owner` is normally the consumer's builder, whose build.zig.zon declares
+/// the package:
+///
+/// ```zig
+/// fn vt(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {
+///     return b.dependency("ghostty", .{ .target = target, .optimize = optimize }).module("ghostty-vt");
+/// }
+/// // ...
+/// .imports = &.{.{ .name = "ghostty-vt", .owner = b, .module = &vt }},
+/// ```
+pub const NativeImport = struct {
+    /// The name the module's source passes to `@import`. It cannot be
+    /// `wattle`.
+    name: []const u8,
+    /// The builder `module` is called with.
+    owner: *std.Build,
+    /// Returns the module for a target and optimize mode.
+    module: *const fn (
+        owner: *std.Build,
+        target: std.Build.ResolvedTarget,
+        optimize: std.lang.Optimize,
+    ) *std.Build.Module,
 };
 
 /// What `wattleExecutable` builds.
@@ -1261,6 +1293,55 @@ pub fn build(b: *std.Build) void {
         run_built.has_side_effects = true;
         run_built.step.dependOn(&build_exe.step);
         build_exe_step.dependOn(&run_built.step);
+
+        // **A native lib that imports a module from a Zig package.**
+        //
+        // `res/examples/native-pkg/info.edn` declares the package `shout` by
+        // path, with one build option, and a lib that imports its module.
+        // The steps run in order, because each writes the example's
+        // `zig-out`: `build lib` and loading the library, `build exe` and
+        // running the executable, and then `build exe` for a musl target that
+        // is not this machine, which compiles the package for the host and the
+        // target and links it statically.
+        const pkg_step = b.step(
+            "res/examples/native-pkg",
+            "Build res/examples/native-pkg with `wattle build lib` and `wattle build exe`, natively and for a musl target",
+        );
+        const pkg_dir = "res/examples/native-pkg";
+        const pkg_expected = b.fmt("hello!{s}", .{streamEol(b)});
+        const pkgRun = struct {
+            fn make(bb: *std.Build, cli: *std.Build.Step.Compile, name: []const u8, args: []const []const u8) *std.Build.Step.Run {
+                const run = bb.addRunArtifact(cli);
+                run.addArg("-p");
+                run.addDirectoryArg2(bb.graph.path(.install_prefix, ""), .{});
+                run.addArgs(args);
+                run.setCwd(bb.path(pkg_dir));
+                run.setName(name);
+                run.expectExitCode(0);
+                run.has_side_effects = true;
+                run.step.dependOn(bb.getInstallStep());
+                return run;
+            }
+        }.make;
+
+        const pkg_lib = pkgRun(b, client, "wattle build lib (res/examples/native-pkg)", &.{ "build", "lib" });
+        const pkg_load = pkgRun(b, client, "load loud (res/examples/native-pkg)", &.{"load.wattle"});
+        pkg_load.expectStdOutEqual(pkg_expected);
+        pkg_load.step.dependOn(&pkg_lib.step);
+
+        const pkg_exe = pkgRun(b, client, "wattle build exe (res/examples/native-pkg)", &.{ "build", "exe" });
+        pkg_exe.step.dependOn(&pkg_load.step);
+        const shouter = if (target.result.os.tag == .windows) "shouter.exe" else "shouter";
+        const pkg_run = b.addSystemCommand(&.{b.pathJoin(&.{ b.root.root_dir.path orelse ".", pkg_dir, "zig-out/bin", shouter })});
+        pkg_run.expectStdOutEqual(pkg_expected);
+        pkg_run.expectExitCode(0);
+        pkg_run.has_side_effects = true;
+        pkg_run.step.dependOn(&pkg_exe.step);
+
+        const cross_triple = if (target.result.cpu.arch == .x86_64) "aarch64-linux-musl" else "x86_64-linux-musl";
+        const pkg_cross = pkgRun(b, client, b.fmt("wattle build exe -t {s} (res/examples/native-pkg)", .{cross_triple}), &.{ "build", "exe", "-t", cross_triple });
+        pkg_cross.step.dependOn(&pkg_run.step);
+        pkg_step.dependOn(&pkg_cross.step);
     }
 
     // The fuzz targets, in a third compilation of the runtime.
@@ -1584,17 +1665,20 @@ fn lexiconModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     });
 }
 
-/// The C that a native module compiles in, from `ExecutableNative`.
+/// The C that a native module compiles in and the Zig modules it imports,
+/// from `ExecutableNative`.
 const NativeC = struct {
     sources: []const std.Build.LazyPath = &.{},
     includes: []const std.Build.LazyPath = &.{},
     flags: []const []const u8 = &.{},
+    imports: []const NativeImport = &.{},
 };
 
 /// A native module compiled against `graph`: a shared library the loader
 /// opens when `static_name` is null, and otherwise an object whose entry
 /// symbols carry `static_name`, for linking into a self-contained executable.
-/// `c` is compiled into either.
+/// `c` is compiled into either, and each of its imports is resolved for
+/// `target` and `optimize`.
 fn nativeCompile(
     b: *std.Build,
     graph: ?RuntimeGraph,
@@ -1621,6 +1705,7 @@ fn nativeCompile(
     configureCModule(mod, target, options, cfg);
     for (c.includes) |path| mod.addIncludePath(path);
     for (c.sources) |file| mod.addCSourceFile(.{ .file = file, .flags = c.flags });
+    for (c.imports) |import| mod.addImport(import.name, import.module(import.owner, target, optimize));
     if (graph) |g| {
         wattle_module.addImport("abi", g.abi);
         wattle_module.addImport("repr", g.repr);
@@ -1816,10 +1901,17 @@ fn buildExecutable(
             'a'...'z', 'A'...'Z', '0'...'9', '_', '-' => {},
             else => std.debug.panic("wattleExecutable: native name '{s}' may hold only letters, digits, '_' and '-'", .{native.name}),
         };
+        for (native.imports, 0..) |import, i| {
+            if (std.mem.eql(u8, import.name, "wattle"))
+                std.debug.panic("wattleExecutable: native '{s}' imports a module named 'wattle', which is the name of the module interface", .{native.name});
+            for (native.imports[0..i]) |earlier| if (std.mem.eql(u8, import.name, earlier.name))
+                std.debug.panic("wattleExecutable: native '{s}' imports '{s}' twice", .{ native.name, import.name });
+        }
         const c: NativeC = .{
             .sources = native.c_sources,
             .includes = native.c_includes,
             .flags = native.c_flags,
+            .imports = native.imports,
         };
         const library = nativeCompile(
             hb,

@@ -5,6 +5,13 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Allow a `:native` lib in `info.edn` to import modules from Zig packages.
+  `:pkgs` declares each package with `:url` and `:hash`, or `:path`, and its
+  build options under `:args`. A build of a package with no `:hash` prints
+  the hash. A lib's `:imports` names a package with `:pkg`
+  and one of its modules with `:module`. `ExecutableNative` in `build.zig`
+  has an `imports` field of `NativeImport`s, each resolved once for the host
+  and once for the target.
 - Accept a set in `vec`. The elements appear in the vector in iteration order.
 - Show how to collect a fiber's remaining values with `(seq [x :in fiber] x)`
   in the error for a fiber passed where an indexed value is expected. This

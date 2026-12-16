@@ -69,6 +69,10 @@ jobs:
       # reaches it only through that helper.
       - name: Native consumer
         run: zig build res/examples/native-consumer
+      # A native lib that imports a module from a Zig package, built by
+      # `wattle build lib` and `wattle build exe` and cross-built for musl.
+      - name: Native package
+        run: zig build res/examples/native-pkg
 
   # Linux against **musl**. It is static (`-Dlinkage=static`) because the
   # runner image has no musl loader, so it runs natively with no container.

@@ -4874,7 +4874,7 @@
   {:exes {:native [:type :name :entry]
           :source [:type :name :entry :files]
           :web [:type :name :entry]}
-   :libs {:native [:type :name :for :root :c-sources :c-includes :c-flags]
+   :libs {:native [:type :name :for :root :c-sources :c-includes :c-flags :imports]
           :source [:type :name :for :root]
           :remote [:type :name :for :url :ref :hash]}
    :docs {:man [:type :for :files]
@@ -4882,7 +4882,7 @@
 
 (def- build-decl-nouns
   "The noun that names a declaration under each key of info.edn."
-  {:exes "exe" :libs "lib" :docs "doc"})
+  {:exes "exe" :libs "lib" :docs "doc" :pkgs "pkg"})
 
 (def- build-decl-type-text
   "The types that each key of info.edn allows, as a message lists them."
@@ -5039,6 +5039,96 @@
     (when (and (= key :libs) (= :web (get exe :type)))
       (build-artifact-fail key i decl ":for names %s, a :web exe, which takes no lib" n))))
 
+(defn- build-pkg-check
+  """
+  Raises unless pkg, the declaration at index i of the `:pkgs` of an info.edn,
+  has a usable `:name`, either a `:url`, with a `:hash` or without one, or a
+  `:path`, and, if it has `:args`, a map from keywords to booleans, integers,
+  strings or keywords.
+  """
+  [i pkg]
+  (unless (map? pkg)
+    (errorf "info.edn: pkg %d must be a map" i))
+  (build-artifact-check-name :pkgs i pkg)
+  (when (= "wattle" (get pkg :name))
+    (build-artifact-fail :pkgs i pkg ":name cannot be wattle, the name of the Wattle package"))
+  (each k (keys pkg)
+    (unless (has-value? [:name :url :hash :path :args] k)
+      (build-artifact-fail :pkgs i pkg "%v is not a key of a pkg" k)))
+  (if (has-key? pkg :path)
+    (do
+      (when (or (has-key? pkg :url) (has-key? pkg :hash))
+        (build-artifact-fail :pkgs i pkg ":path is in place of :url and :hash"))
+      (build-artifact-check-string :pkgs i pkg :path))
+    (do
+      (unless (has-key? pkg :url)
+        (build-artifact-fail :pkgs i pkg ":url or :path is required"))
+      (build-artifact-check-string :pkgs i pkg :url)
+      (when (has-key? pkg :hash)
+        (build-artifact-check-string :pkgs i pkg :hash))))
+  (def args (get pkg :args))
+  (unless (nil? args)
+    (unless (map? args)
+      (build-artifact-fail :pkgs i pkg ":args must be a map"))
+    (each k (keys args)
+      (def v (get args k))
+      (unless (keyword? k)
+        (build-artifact-fail :pkgs i pkg ":args must have keywords as keys, not %v" k))
+      (unless (or (boolean? v) (int? v) (string? v) (keyword? v))
+        (build-artifact-fail :pkgs i pkg
+                             ":args must have booleans, integers, strings or keywords as values, not %v" v)))))
+
+(defn- build-pkgs-checked
+  """
+  Returns the `:pkgs` of x, an empty vector if it has none, after checking each
+  declaration as ^build-pkg-check does. Raises if `:pkgs` is not a vector or a
+  name is used twice.
+  """
+  [x]
+  (def pkgs (get x :pkgs []))
+  (unless (vector? pkgs)
+    (error "info.edn: :pkgs must be a vector"))
+  (def by-name !{})
+  (loop [[i pkg] :pairs pkgs]
+    (build-pkg-check i pkg)
+    (def name (get pkg :name))
+    (when-let [j (get by-name name)]
+      (build-artifact-fail :pkgs i pkg ":name is already used by pkg %d" j))
+    (put! by-name name i))
+  pkgs)
+
+(defn- build-artifact-check-imports
+  """
+  Raises unless the `:imports` of the :native lib decl is absent or a vector of
+  maps, each with a `:pkg` that names a declaration of pkgs and a `:module`
+  that is not `wattle` and is not imported twice.
+  """
+  [key i decl pkgs]
+  (def imports (get decl :imports))
+  (when (nil? imports) (break))
+  (unless (vector? imports)
+    (build-artifact-fail key i decl ":imports must be a vector of maps"))
+  (def seen !{})
+  (each imp imports
+    (unless (map? imp)
+      (build-artifact-fail key i decl ":imports must hold maps, not %v" imp))
+    (each k (keys imp)
+      (unless (has-value? [:pkg :module] k)
+        (build-artifact-fail key i decl "%v is not a key of an import" k)))
+    (def pkg (get imp :pkg))
+    (def module (get imp :module))
+    (unless (and (string? pkg) (not (empty? pkg)))
+      (build-artifact-fail key i decl ":pkg of an import must be a non-empty string, not %v" pkg))
+    (unless (and (string? module) (not (empty? module)))
+      (build-artifact-fail key i decl ":module of an import must be a non-empty string, not %v" module))
+    (unless (find #(= pkg (get $ :name)) pkgs)
+      (build-artifact-fail key i decl ":imports names pkg %s, which :pkgs does not declare" pkg))
+    (when (= "wattle" module)
+      (build-artifact-fail key i decl ":imports cannot import wattle, the name of the module interface"))
+    (when (get seen module)
+      (build-artifact-fail key i decl ":imports imports %s twice" module))
+    (put! seen module true)))
+
 (defn- build-artifacts-of
   "Returns the vector under key of x, or an empty vector. Raises if it is not a vector."
   [x key]
@@ -5057,6 +5147,7 @@
     (error "info.edn: :man is replaced by a :docs entry of :type :man"))
   (unless (or (has-key? x :exes) (has-key? x :libs) (has-key? x :docs))
     (error "info.edn: no :exes, :libs or :docs are declared"))
+  (def pkgs (build-pkgs-checked x))
   (var out {})
   (each key [:exes :libs :docs]
     (def decls (build-artifacts-of x key))
@@ -5080,7 +5171,8 @@
                             (build-artifact-check-files key i decl))
         [:libs :native] (do (build-artifact-check-string key i decl :root)
                             (each k [:c-sources :c-includes :c-flags]
-                              (build-artifact-check-strings key i decl k)))
+                              (build-artifact-check-strings key i decl k))
+                            (build-artifact-check-imports key i decl pkgs))
         [:libs :source] (build-artifact-check-root key i decl)
         [:libs :remote] (build-artifact-check-remote key i decl)
         [:docs :man] (do (build-artifact-check-files key i decl)
@@ -5101,9 +5193,11 @@
   kind as well, a `:type` or nil for any type, only the declarations of that
   type, and with name as well, only the one called name. Raises an error naming
   the declaration and the key for a missing or misplaced key, a name used twice
-  under one key, or a `:for` entry that does not name an exe of x. Raises for
-  `:artifacts`, for `:man` and for `:libs` in an exe, naming what replaces each.
-  With key, also raises if x declares nothing that matches.
+  under one key, or a `:for` entry that does not name an exe of x. Also checks
+  the `:pkgs` of x and raises for a malformed declaration there or for an
+  import of a :native lib that names no pkg. Raises for `:artifacts`, for
+  `:man` and for `:libs` in an exe, naming what replaces each. With key, also
+  raises if x declares nothing that matches.
   """
   ([x] (build-artifacts-checked x))
   ([x key] (build/artifacts x key nil nil))
@@ -5121,6 +5215,14 @@
         (when (empty? found)
           (errorf "info.edn: no %s is called %s" what name))
         found))))
+
+(defn- build-absolute-path
+  "Returns path, or dir followed by path where path is relative."
+  [dir path]
+  (if (or (string/has-prefix? "/" path) (string/has-prefix? "\\" path)
+          (and (> (length path) 1) (= 58 (get path 1)))) ; a drive letter
+    path
+    (string dir "/" path)))
 
 (defn build/for
   """
@@ -5840,10 +5942,11 @@
     Fetches the source of the :remote lib lib into .wattle/.remote/<name> under
     the root dir and returns its record, a map of the :url, :hash and :ref if
     any of lib, :rev, the revision of the source as ^app/install records it,
-    and :form, the declaration of the lib in the info.edn of the source without
-    its :for. Returns the record of an earlier fetch with the same :url and
-    :hash without fetching. tmp is the directory that a tarball or a clone is
-    fetched in. Raises as ^fail does if lib has no :hash, which names the hash
+    :form, the declaration of the lib in the info.edn of the source without
+    its :for, and, if that declaration has :imports, :pkgs, the declarations
+    of the :pkgs of the source that they name. Returns the record of an
+    earlier fetch with the same :url and :hash without fetching. tmp is the
+    directory that a tarball or a clone is fetched in. Raises as ^fail does if lib has no :hash, which names the hash
     of the source that was fetched, if a tarball has another tree hash, if the
     commit of a Git repository is not found, if the source has no info.edn or
     declares no lib of the same :name, or if that lib is :remote.
@@ -5863,7 +5966,8 @@
               (def info-file (string src (sep) "info.edn"))
               (ensuref (fexists info-file)
                        "remote lib %s: the source has no info.edn, so it is vendored and not fetched as a lib" name)
-              (def [ok found] (protect (build/artifacts (parse (slurp info-file)) :libs nil name)))
+              (def source-info (parse (slurp info-file)))
+              (def [ok found] (protect (build/artifacts source-info :libs nil name)))
               (unless ok (failf "remote lib %s: the source: %s" name found))
               (def form (dissoc (first found) :for))
               (ensuref (not= :remote (get form :type))
@@ -5873,6 +5977,10 @@
               (app-copy-src src tree)
               (set rec {:url (get lib :url) :hash want :rev r :form form})
               (when-let [v (get lib :ref)] (set rec (assoc rec :ref v)))
+              (when-let [imports (get form :imports)]
+                (def names (map #(get $ :pkg) imports))
+                (set rec (assoc rec :pkgs (vec (filter #(has-value? names (get $ :name))
+                                                       (get source-info :pkgs []))))))
               (spit (string tree ".edn") (string/format "%m\n" rec)))
             (when (= :git (source-kind (get lib :url))) want))
           rec)))
@@ -5881,7 +5989,8 @@
     """
     Returns the declaration that the :remote lib lib has as rec, its record in
     the root dir, describes it: a :native lib whose :root, :c-sources and
-    :c-includes are absolute paths into the fetched source, or a :source lib
+    :c-includes are absolute paths into the fetched source and whose :imports
+    name the pkgs that ^build-resolved-pkgs returns, or a :source lib
     that has :from, the directory that its :root is under. The :name and :for are those of lib.
     """
     [dir lib rec]
@@ -5894,10 +6003,24 @@
                 (each k [:c-sources :c-includes]
                   (when-let [paths (get form k)]
                     (set out (assoc out k (vec (map #(string tree (sep) $) paths))))))
-                (when-let [flags (get form :c-flags)]
-                  (set out (assoc out :c-flags flags)))
+                (each k [:c-flags :imports]
+                  (when-let [v (get form k)]
+                    (set out (assoc out k v))))
                 out)
       :source (assoc base :root (get form :root) :from tree)))
+
+  (defn- build-resolved-pkgs
+    """
+    Returns the :pkgs of rec, the record of the :remote lib lib in the root
+    dir, with each relative :path resolved against the fetched source.
+    """
+    [dir lib rec]
+    (def tree (build-fetched-dir dir (get lib :name)))
+    (vec (map (fn [pkg]
+                (if-let [path (get pkg :path)]
+                  (assoc pkg :path (build-absolute-path tree path))
+                  pkg))
+              (get rec :pkgs []))))
 
   (defn- app-require-zig
     """
@@ -6430,14 +6553,6 @@
   [s]
   (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" s)))
 
-(defn- build-absolute-path
-  "Returns path, or dir followed by path where path is relative."
-  [dir path]
-  (if (or (string/has-prefix? "/" path) (string/has-prefix? "\\" path)
-          (and (> (length path) 1) (= 58 (get path 1)))) ; a drive letter
-    path
-    (string dir "/" path)))
-
 (defn build/zig-files
   """
   Returns a table with the text of the build.zig and the build.zig.zon that
@@ -6453,7 +6568,12 @@
   docstrings unless the optimize mode is Debug. A lib is built as a shared
   library. The :c-sources, :c-includes and :c-flags of a :native lib are
   compiled into the shared library and into each executable it is linked
-  into. A web exe is built as an image and a runtime for a browser, with no
+  into. Each of its :imports is a module of a package of the :pkgs of x,
+  which the build.zig resolves for each target and optimize mode the lib is
+  compiled for. The build.zig.zon declares the pkgs that the libs it builds
+  import, where a relative :path is resolved against :dir. The table also
+  has :unhashed, a vector of those pkgs that have a :url and no :hash, which
+  the build.zig.zon declares by :url alone. A web exe is built as an image and a runtime for a browser, with no
   docstrings, whatever the target is.
   Raises if ^build/artifacts raises for x and the key, the type and name that
   kind and name select.
@@ -6469,6 +6589,34 @@
     (defn zig-list [vals f]
       (string "&.{ " (string/join ", " (map f vals)) " }"))
     (defn zig-quoted [val] (string "\"" (build-zig-string val) "\""))
+    (def pkgs (get x :pkgs []))
+    ; One Zig function for each import of a lib that is built, which returns
+    ; the module of the package for a target and optimize mode.
+    (def import-fns !"")
+    (def used-pkgs !{})
+    (var import-count 0)
+    (defn zig-arg [val]
+      (cond
+        (boolean? val) (if val "true" "false")
+        (number? val) (string val)
+        (keyword? val) (string ".@\"" (build-zig-string (string val)) "\"")
+        (zig-quoted val)))
+    (defn import-fn [imp]
+      (def pkg-name (get imp :pkg))
+      (def pkg (find #(= pkg-name (get $ :name)) pkgs))
+      (put! used-pkgs pkg-name true)
+      (def fn-name (string "import" import-count))
+      (++ import-count)
+      (def args (get pkg :args {}))
+      (buffer/format! import-fns
+                      (string "\nfn %s(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize) *std.Build.Module {\n"
+                              "    return b.dependency(\"%s\", .{ .target = target, .optimize = optimize%s }).module(\"%s\");\n"
+                              "}\n")
+                      fn-name (build-zig-string pkg-name)
+                      (string/join (map #(string ", .@\"" (build-zig-string (string $)) "\" = " (zig-arg (get args $)))
+                                        (sort (keys args))))
+                      (build-zig-string (get imp :module)))
+      fn-name)
     (defn native-c [lib]
       (def out !"")
       (each [k field f] [[:c-sources "c_sources" zig-path]
@@ -6476,6 +6624,11 @@
                          [:c-flags "c_flags" zig-quoted]]
         (when-let [vals (get lib k)]
           (buffer/format! out ", .%s = %s" field (zig-list vals f))))
+      (when-let [imports (get lib :imports)]
+        (buffer/format! out ", .imports = %s"
+                        (zig-list imports
+                                  #(string ".{ .name = \"" (build-zig-string (get $ :module))
+                                           "\", .owner = b, .module = &" (import-fn $) " }"))))
       (string out))
     (def b !"")
     (buffer/push! b
@@ -6549,13 +6702,16 @@
                             i (zig-path file) (zig-list (get artifact :c-flags []) zig-quoted)))
           (when (get artifact :c-sources)
             (buffer/format! b "    mod%d.link_libc = true;\n" i))
+          (each imp (get artifact :imports [])
+            (buffer/format! b "    mod%d.addImport(\"%s\", %s(b, target, optimize));\n"
+                            i (build-zig-string (get imp :module)) (import-fn imp)))
           (buffer/format! b "    const lib%d = b.addLibrary(.{\n" i)
           (buffer/format! b "        .name = \"%s\",\n" artifact-name)
           (buffer/format! b "        .linkage = .dynamic,\n        .root_module = mod%d,\n    });\n" i)
           (buffer/format! b "    lib%d.linker_allow_shlib_undefined = true;\n" i)
           (buffer/format! b "    b.installArtifact(lib%d);\n" i)))
       (++ i))
-    (buffer/push! b "}\n")
+    (buffer/push! b "}\n" import-fns)
     (def zon !"")
     (buffer/push! zon
       ".{\n"
@@ -6566,11 +6722,25 @@
     (buffer/format! zon "        .wattle = .{ .path = \"%s\" },\n"
                     (build-zig-string (build-relative-path (build-absolute-path (get opts :dir) (get opts :gen))
                                                        (build-absolute-path (get opts :dir) (get opts :srcpath)))))
+    (def unhashed ![])
+    (each pkg pkgs
+      (when (get used-pkgs (get pkg :name))
+        (buffer/format! zon "        .@\"%s\" = .{ " (build-zig-string (get pkg :name)))
+        (if-let [path (get pkg :path)]
+          (buffer/format! zon ".path = \"%s\""
+                          (build-zig-string (build-relative-path (build-absolute-path dir (get opts :gen))
+                                                                 (build-absolute-path dir path))))
+          (do
+            (buffer/format! zon ".url = \"%s\"" (build-zig-string (get pkg :url)))
+            (if-let [hash (get pkg :hash)]
+              (buffer/format! zon ", .hash = \"%s\"" (build-zig-string hash))
+              (array/push! unhashed pkg))))
+        (buffer/push! zon " },\n")))
     (buffer/push! zon
       "    },\n"
       "    .paths = .{ \"build.zig\", \"build.zig.zon\" },\n"
       "}\n")
-    {:build (string b) :zon (string zon)}))
+    {:build (string b) :zon (string zon) :unhashed (vec unhashed)}))
 
 ;;;
 ;;;
@@ -7236,13 +7406,44 @@
         (file/close null)
         (if (and ok (not (empty? out))) (string "DEVEL-" out) "DEVEL"))))
 
+  (defn- cli-zig-hash
+    """
+    Returns the Zig package hash of the package at url, which zig fetch
+    fetches with dir as its working directory and its global cache. dir is
+    removed afterwards, so the global cache of the user is unchanged. Exits
+    with status 1 and the output of zig fetch if it fails.
+    """
+    [url dir]
+    (rmrf dir)
+    (mkdirs dir)
+    (def env (os/environ))
+    (put! env "ZIG_GLOBAL_CACHE_DIR" dir)
+    (put! env :cd dir)
+    (put! env :out :pipe)
+    (put! env :err :out)
+    ; A build without the event loop gives `os/spawn` a file for each pipe
+    ; rather than a stream, and `file/read` reads it.
+    (def p (os/spawn ["zig" "fetch" url] :pe env))
+    (def out (compif (dyn 'ev/read)
+               (ev/read (p :out) :all)
+               (file/read (p :out) :all)))
+    (def status (os/proc-wait p))
+    (rmrf dir)
+    (def text (string/trim (string (or out ""))))
+    (unless (zero? status)
+      (cli-fail "error: zig fetch " url " failed:\n" text))
+    ; zig fetch prints the hash on the last line, after any warning.
+    (last (string/split "\n" text)))
+
   (defn- cli-zig-build
     """
     Builds the declarations of kind that info, read from the info.edn in dir,
     declares, or only the one called name, by writing a build.zig and a
     build.zig.zon under .zig-cache and running zig build on them in mode. opts
-    holds the options of the command. Exits with status 1 and a message on a
-    failure that is not zig's own.
+    holds the options of the command. A pkg with a :url and no :hash is
+    fetched as ^cli-zig-hash fetches it instead, and the command exits with
+    status 1 and a message naming its hash. Exits with status 1 and a message
+    on a failure that is not zig's own.
     """
     [kind opts mode dir info name]
     (def gen (string dir "/" cli-zig-cache "/wattle-build"))
@@ -7269,6 +7470,12 @@
                  (os/proc-wait p)
                  (string/trim out))))
     (unless zig-ok (cli-fail "zig was not found on the PATH, and wattle build needs it"))
+    (def unhashed (get files :unhashed))
+    (unless (empty? unhashed)
+      (each pkg unhashed
+        (eprint "error: pkg " (get pkg :name) " has no :hash, and the package fetched has the hash "
+                (cli-zig-hash (get pkg :url) (string gen "-fetch"))))
+      (os/exit 1))
     (mkdirs gen)
     (each [file text] [[cli-zig-build-file (get files :build)] [(string cli-zig-build-file ".zon") (get files :zon)]]
       (def path (string gen "/" file))
@@ -7322,18 +7529,31 @@
     """
     Returns info with each :remote lib replaced by the :native lib that
     ^build-resolve returns for it, for a lib fetched into .wattle
-    under dir, and without the others.
+    under dir, and without the others. The pkgs that each such lib imports,
+    as ^build-resolved-pkgs returns them, are added to the :pkgs of info.
+    Exits with status 1 and a message if one of them has the name of a pkg
+    with another declaration.
     """
     [dir info]
     (def libs ![])
+    (def pkgs (array/slice (get info :pkgs [])))
     (each lib (get info :libs [])
       (if (= :remote (get lib :type))
         (when-let [rec (build-fetched dir lib)]
           (let [resolved (build-resolve dir lib rec)]
             (when (= :native (get resolved :type))
-              (array/push! libs resolved))))
+              (array/push! libs resolved)
+              (each pkg (build-resolved-pkgs dir lib rec)
+                (if-let [same (find #(= (get pkg :name) (get $ :name)) pkgs)]
+                  (unless (= same pkg)
+                    (cli-fail "error: remote lib " (get lib :name) " imports pkg " (get pkg :name)
+                              ", which has another declaration in info.edn or another remote lib"))
+                  (array/push! pkgs pkg))))))
         (array/push! libs lib)))
-    (if (has-key? info :libs) (assoc info :libs (vec libs)) info))
+    (var out info)
+    (when (has-key? info :libs) (set out (assoc out :libs (vec libs))))
+    (when (not (empty? pkgs)) (set out (assoc out :pkgs (vec pkgs))))
+    out)
 
   (defn- cli-place-libs
     """

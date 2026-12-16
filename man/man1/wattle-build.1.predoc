@@ -151,7 +151,11 @@ Building executables, native libraries and web programs requires:
 
 No Zig build files are required. **wattle build** creates temporary
 ``build.zig`` and ``build.zig.zon`` files from the declarations in the
-project's info file. It then uses these to build with ***zig***. Copying a
+project's info file. It then uses these to build with ***zig***. The Zig
+packages that native libraries import, declared under ``:pkgs``, are listed
+as dependencies in the ``build.zig.zon`` and fetched by ***zig***. For a
+package with a ``:url`` and no ``:hash``, **wattle build** runs ``zig fetch``
+with a temporary global cache, prints the hash and exits with status 1. Copying a
 source library needs no Zig, and fetching a remote library needs ***git*** or
 ***curl*** and ***tar***.
 
@@ -161,7 +165,8 @@ Project declarations
 --------------------
 
 The info file declares executables, libraries and documentation under
-``:exes``, ``:libs`` and ``:docs``. See `wattle-projects(7)` for the declaration
+``:exes``, ``:libs`` and ``:docs``, and the Zig packages that native libraries
+import under ``:pkgs``. See `wattle-projects(7)` for the declaration
 keys, types and examples, and `wattle-dependencies(7)` for remote libraries.
 
 A source executable is installed by ``wattle apps install`` and is not built

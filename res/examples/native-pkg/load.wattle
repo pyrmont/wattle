@@ -1,0 +1,6 @@
+; Loads the library that `wattle build lib` places in zig-out/lib, which is
+; on the project's module path because info.edn is beside this file.
+
+(import loud)
+
+(print (loud/greet))

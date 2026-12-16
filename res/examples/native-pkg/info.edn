@@ -1,0 +1,8 @@
+{:name "native-pkg"
+ :pkgs [{:name "shout" :path "shout" :args {:exclaim true}}]
+ :exes [{:type :native :name "shouter" :entry "main.wattle"}]
+ :libs [{:type :native
+         :name "loud"
+         :root "loud.zig"
+         :for ["shouter"]
+         :imports [{:pkg "shout" :module "shout"}]}]}

@@ -1,0 +1,7 @@
+; The program inside `shouter`. `loud` is linked in, so the import needs no
+; file.
+
+(import loud)
+
+(defn main [& args]
+  (print (loud/greet)))
