@@ -1,0 +1,160 @@
+(import ./helper :prefix "" :exit true)
+(start-suite)
+(import ../src/gum/snip :as snip)
+
+(defn- put [text path x] (snip/render (snip/put (snip/parse text) path x)))
+(defn- cut [text path] (snip/render (snip/remove (snip/parse text) path)))
+(defn- at [text & path] (snip/get (snip/parse text) path))
+
+; The round trip
+
+(each text ["1" " \n\t, 1 ,\r\n" "; a\n1 ; b" "[1;a\n2\"b\"3]" "{:a/b {} [1] #{1 2}}" "(a -1.5e3 nil)"
+            "#_ #_ 1 [2] 3" "[1 #_{:a 2} #_ ; c\n 3]" "\"a\\\"]\\\\\"" "#wattle/array ; c\n [1]"
+            "[#_#wattle/array[1]2]" "{\"é\" \"😀\n x\"}" "(1)" (slurp "src/gum/modules.edn")]
+  (assert (= (string text) (snip/render (snip/parse text))) (string "round trip of " text)))
+(assert-error-value "invalid text is refused with its position"
+  "invalid edn at line 1, column 1: unterminated collection"
+  (snip/parse "[1"))
+(assert-error "two values are refused" (snip/parse "1 2"))
+
+; get
+
+(def nested "{:a [1 #_2 {\"k\" (x y)}] ; :a 9\n [1] :v}")
+(assert (= 1 (at nested :a 0)) "an index")
+(assert (= 'y (at nested :a 1 "k" 1)) "a discarded form has no index")
+(assert (= :v (at nested [1])) "a collection as a key")
+(assert (= (edn/decode nested) (at nested)) "an empty path is the whole value")
+(each path [[:b] [:a 2] [:a -1] [:a 0.5] [:a :b] [:a 0 0] [:b :c]]
+  (assert (= :none (snip/get (snip/parse nested) path :none)) "an absent path returns dflt"))
+(assert (nil? (snip/get (snip/parse "[nil]") [0] :none)) "nil is not absent")
+(assert (= 2 (at "#wattle/table {:a #wattle/array [1 2]}" :a 1)) "a path goes through tags")
+
+; put: replacing
+
+(assert (= "; top\n{:a 1, ; one\n :b  [9] #_ 3}\n"
+           (put "; top\n{:a 1, ; one\n :b  2 #_ 3}\n" [:b] [9]))
+        "the rest of the text is unchanged")
+(assert (= "; a\n2 ; b" (put "; a\n1 ; b" [] 2)) "the whole value")
+(assert (= "[1 #_2 :x]" (put "[1 #_2 3]" [1] :x)) "a discarded form is not replaced")
+(assert (= "#wattle/array [1 3]" (put "#wattle/array [1 2]" [1] 3)) "inside a tag")
+(assert (= "{:a \"é\"}" (put "{:a 1}" [:a] "é")) "UTF-8 is written as it is")
+(def long (string/repeat "x" 40))
+(assert (= (string "{\"é\" {:a \"" long "\"\n      :b [1 \"" long "\"]}}")
+           (put "{\"é\" 1}" ["é"] {:b [1 long] :a long}))
+        "a long value is aligned by characters, not bytes")
+(assert (= (string "[#{\"" long "a\"\n   \"" long "b\"}]")
+           (put "[1]" [0] #{(string long "a") (string long "b")}))
+        "a long set")
+
+; put: adding
+
+(assert (= "{:a 1}" (put "{}" [:a] 1)) "to an empty map")
+(assert (= "{:a 1 #_x}" (put "{#_x}" [:a] 1)) "before a discarded form")
+(assert (= "{:a 1\n :b 2}\n" (put "{:a 1}\n" [:b] 2)) "to a map with one entry")
+(assert (= "{:a 1 :b 2 :c 3}" (put "{:a 1 :b 2}" [:c] 3)) "to a map on one line")
+(assert (= "{:m {:a 1 ; one\n     :b 2\n     }\n}" (put "{:m {:a 1 ; one\n     }\n}" [:m :b] 2))
+        "after a comment, when the closing delimiter is on the next line")
+(assert (= "{:n {:a 1\n     :b 2 ; two\n     :c 3\n}}" (put "{:n {:a 1\n     :b 2 ; two\n}}" [:n :c] 3))
+        "after the comment of the last entry")
+(assert (= "[1 2]" (put "[1]" [1] 2)) "to a vector on one line")
+(assert (= "[1\n 2\n 3]" (put "[1\n 2]" [2] 3)) "to a vector on several lines")
+(assert (= "[1]" (put "[]" [0] 1)) "to an empty vector")
+
+(assert-error "a missing outer key" (put "{:a 1}" [:b :c] 1))
+(assert-error "a path into a number" (put "{:a 1}" [:a 0] 1))
+(assert-error "a path into a set" (put "#{1}" [1] 2))
+(assert-error "an index past the end" (put "[1]" [2] 2))
+(assert-error "a nil map value" (put "{:a 1}" [:a] nil))
+(assert-error "a nil map key" (put "{:a 1}" [nil] 1))
+(assert (= "[nil]" (put "[1]" [0] nil)) "nil in a vector")
+(assert-error "a mutable value" (put "[1]" [0] ![1]))
+
+; remove
+
+(assert (= "{:b 2}" (cut "{:a 1\n :b 2}" [:a])) "the first entry")
+(assert (= "{:a 1}" (cut "{:a 1\n :b 2}" [:b])) "the last entry")
+(assert (= "{:a 1, :c 3}" (cut "{:a 1, :b 2, :c 3}" [:b])) "one separator is left")
+(assert (= "[]" (cut "[ 1 ]" [0])) "the only entry")
+(assert (= "{:a 1 ; one\n ; three\n :c 3}"
+           (cut "{:a 1 ; one\n ; two\n ; and two\n :b 2 ; b\n ; three\n :c 3}" [:b]))
+        "an entry's comments are removed and the others are not")
+(assert (= "{; map\n :b 2}" (cut "{; map\n :a 1\n :b 2}" [:a]))
+        "a comment on the line of the opening delimiter is not about the entry")
+(assert (= "{:a 1\n ; section\n\n :c 3}" (cut "{:a 1\n ; section\n\n :b 2\n :c 3}" [:b]))
+        "a comment before a blank line is not about the entry")
+(assert (= "{:a 1 ; both\n}" (cut "{:a 1 :b 2 ; both\n}" [:b]))
+        "a comment after two entries is not removed with one")
+(assert (= "{:a 1 ; one\n }" (cut "{:a 1 ; one\n :b 2}" [:b]))
+        "the closing delimiter does not become part of a comment")
+(assert (= "[1 3]" (cut "[1\"a\"3]" [1])) "tokens are not joined")
+(assert (= "{:a 1\n}" (cut "{:a 1\n\n :b 2\n}" [:b]))
+        "a blank line is not left before the closing delimiter")
+(assert (= "[1 \"a\"]" (cut "[1 2\"a\"]" [1])) "the space before is left when none follows")
+(assert (= "[#_x 2]" (cut "[#_x 1 2]" [0])) "the first value after a discarded form")
+(assert-error "a missing key" (cut "{:a 1}" [:b]))
+(assert-error "the whole value" (cut "1" []))
+
+; Generated texts: the value of an edited text is the edited value, and each
+; comment is either unchanged or removed with an entry.
+
+(def rng (math/rng 42))
+(defn- pick [xs] (get xs (math/rng-int rng (length xs))))
+(defn- gap [] (pick [" " "\n" ", " "\n\n  " " ; c\n" "\n ; c\n ; d\n" " #_ 7 " " #_[1 ; x\n] " "\n ;c\n\n"]))
+(defn- opt-gap [] (pick ["" "" (gap)]))
+(defn- gen [depth]
+  (def n (math/rng-int rng 4))
+  (defn items [f] (string/join (seq [i :range [0 n]] (string (opt-gap) (f i) (gap)))))
+  (case (if (= 0 depth) 0 (math/rng-int rng 4))
+    1 (string "[" (items (fn [_] (gen (dec depth)))) (opt-gap) "]")
+    2 (string "(" (items (fn [_] (gen (dec depth)))) (opt-gap) ")")
+    3 (string "{" (items (fn [i] (string ":k" i (gap) (gen (dec depth))))) (opt-gap) "}")
+    (pick ["1" "\"a;]\"" "sym" ":kw" "-2.5" "true"])))
+
+(defn- edit-value [x path f]
+  (if (= 1 (length path))
+    (f x (get path 0))
+    (let [k (get path 0)
+          inner (edit-value (get x k) (slice path 1) f)]
+      (if (tuple? x)
+        (tuple |(seq [i :range [0 (length x)]] (if (= i k) inner (get x i))))
+        (assoc x k inner)))))
+(defn- put-key [x k val]
+  (if (tuple? x)
+    (tuple |(seq [i :range [0 (max (length x) (inc k))]] (if (= i k) val (get x i))))
+    (assoc x k val)))
+(defn- drop-key [x k]
+  (if (map? x)
+    (dissoc x k)
+    (let [rest (seq [i :range [0 (length x)] :when (not= i k)] (get x i))]
+      (if (tuple? x) (tuple |rest) (vec rest)))))
+
+(var edits 0)
+(for _ 0 1500
+  (def text (string (opt-gap) (gen 3) (opt-gap)))
+  (def value (edn/decode text))
+  (def tree (snip/parse text))
+  (assert (= text (snip/render tree)) "generated round trip")
+  ; A path to a random entry, or to a new entry in a random collection.
+  (defn random-path [x path]
+    (if (or (map? x) (vector? x) (tuple? x))
+      (let [ks (if (map? x) (vec (sort (keys x))) (vec (range (length x))))
+            new-key (if (map? x) :new (length x))
+            k (pick [|ks new-key])]
+        (if (or (= k new-key) (= 0 (math/rng-int rng 3)))
+          [|path k]
+          (or (random-path (get x k) [|path k]) [|path k])))
+      nil))
+  (when-let [path (random-path value [])]
+    (++ edits)
+    (def val (pick [9 [1 "two"] {:p {:q [long long]} :r '(1)} #{:s}]))
+    (def put-text (snip/render (snip/put tree path val)))
+    (assert (= (edit-value value path #(put-key $0 $1 val)) (edn/decode put-text))
+            (string/format "put %q in %q" path text))
+    (assert (= val (snip/get (snip/parse put-text) path)) "get returns what put stored")
+    (if (= :absent (snip/get tree path :absent))
+      (assert-error "remove of an absent entry" (snip/remove tree path))
+      (assert (= (edit-value value path drop-key) (edn/decode (snip/render (snip/remove tree path))))
+              (string/format "remove %q from %q" path text)))))
+(assert (> edits 500) "the generated texts include collections to edit")
+
+(end-suite)

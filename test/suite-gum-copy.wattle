@@ -42,7 +42,7 @@
   (each dir ["share" "share/wattle" "share/wattle/src" "share/wattle/src/gum"]
     (os/mkdir (string prefix "/" dir)))
   (os/mkdir project)
-  (each file ["modules.edn" "args.wattle" "test.wattle" "LICENSE"]
+  (each file ["modules.edn" "args.wattle" "snip.wattle" "test.wattle" "LICENSE"]
     (write (string gum-source "/" file) (slurp (string "src/gum/" file))))
   (def args-source (string (slurp "src/gum/args.wattle")))
 

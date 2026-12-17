@@ -69,6 +69,7 @@ const test_suites = &[_]Suite{
     .{ .path = "test/suite-peg.wattle" },
     .{ .path = "test/suite-pp.wattle" },
     .{ .path = "test/suite-serve.wattle", .needs_os = true, .needs_processes = true },
+    .{ .path = "test/suite-snip.wattle" },
     .{ .path = "test/suite-specials.wattle" },
     .{ .path = "test/suite-string.wattle" },
     .{ .path = "test/suite-strtod.wattle" },

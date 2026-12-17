@@ -1,0 +1,334 @@
+; A library for editing edn text without changing the rest of it
+;
+; `parse` returns a tree in which whitespace, comments and discarded forms are
+; nodes beside the values, so `render` reproduces the text exactly. An edit
+; finds the node at a path, replaces it and rebuilds the nodes that contain it.
+;
+; A node is a vector. The first element is its type. The rest are its children,
+; or its text for a type without children: :whitespace, :comment, :string and
+; :token. A position in a tree is a vector of indexes, one for each level, as
+; `get-in` takes.
+
+(def- max-width 80)
+
+;;; Nodes
+
+(def- delimiters
+  {:document ["" ""]
+   :discard ["#_" ""]
+   :tag ["" ""]
+   :map ["{" "}"]
+   :set ["#{" "}"]
+   :vector ["[" "]"]
+   :list ["(" ")"]})
+
+(defn- builder [kind]
+  (fn [& children] [kind |children]))
+
+; The shape of edn. `parse` calls `edn/decode` before it uses this grammar, so
+; a token can be any run of bytes that does not end one.
+(def- grammar
+  (peg/compile
+    `{:main (seq (any :node) -1)
+      :node (alt :trivia :form)
+      :trivia (alt :whitespace :comment :discard)
+      :whitespace (replace! ($ (some (set " \t\r\n,"))) ~(builder :whitespace))
+      :comment (replace! ($ (seq ";" (any (if-not "\n" 1)))) ~(builder :comment))
+      :discard (replace! (seq "#_" (any :trivia) :form) ~(builder :discard))
+      :form (alt :string :set :map :vector :list :tag :token)
+      :string (replace! ($ (seq "\"" (any (alt (seq "\\" 1) (if-not "\"" 1))) "\""))
+                        ~(builder :string))
+      :set (replace! (seq "#{" (any :node) "}") ~(builder :set))
+      :map (replace! (seq "{" (any :node) "}") ~(builder :map))
+      :vector (replace! (seq "[" (any :node) "]") ~(builder :vector))
+      :list (replace! (seq "(" (any :node) ")") ~(builder :list))
+      :tag (replace! (seq (if "#" :token) (any :trivia) :form) ~(builder :tag))
+      :token (replace! ($ (some (if-not (set " \t\r\n,;\"()[]{}") 1))) ~(builder :token))}))
+
+(defn- kind? [node & kinds]
+  (has-value? kinds (get node 0)))
+
+(defn- form? [node]
+  (not (kind? node :whitespace :comment :discard)))
+
+(defn- line-break? [node]
+  (and (kind? node :whitespace) (truthy? (string/find "\n" (get node 1)))))
+
+(defn- render-into! [buf node]
+  (if-let [[open close] (get delimiters (get node 0))]
+    (do
+      (buffer/push! buf open)
+      (each child (slice node 1) (render-into! buf child))
+      (buffer/push! buf close))
+    (buffer/push! buf (get node 1))))
+
+(defn render
+  """
+  Returns the text of tree, a value returned by `parse`, `put` or `remove`.
+  """
+  [tree]
+  (def buf !"")
+  (render-into! buf tree)
+  (string buf))
+
+(defn parse :shadow
+  """
+  Parses text, which must hold one edn value, and returns a tree for `get`,
+  `put`, `remove` and `render`. `(render (parse text))` is equal to text. The
+  tags of `edn/decode` are accepted. Raises an error if text is not valid edn.
+  """
+  [text]
+  (edn/decode text :t)
+  [:document |(peg/match grammar text)])
+
+(defn- node->value [node]
+  (edn/decode (render node) :t))
+
+;;; Positions
+
+(defn- form-indexes [node]
+  (filter #(form? (get node $)) (range 1 (length node))))
+
+; Returns the position of the form inside the tags of the form at `at`.
+(defn- untag [tree at]
+  (def node (get-in tree at))
+  (if (kind? node :tag)
+    (untag tree (conj at (dec (length node))))
+    at))
+
+; Returns the index in node of the value for key k, or nil if there is none.
+(defn- value-index [node k]
+  (def indexes (form-indexes node))
+  (cond
+    (kind? node :map)
+      (get (find (fn [[key-index _]] (= k (node->value (get node key-index))))
+                 (partition 2 indexes))
+           1)
+    (and (kind? node :vector :list) (int? k) (>= k 0))
+      (get indexes k)))
+
+; Returns the position of the value at path, or nil if there is none.
+(defn- locate [tree path]
+  (var at [(get (form-indexes tree) 0)])
+  (each k path
+    (when at
+      (def outer (untag tree at))
+      (def i (value-index (get-in tree outer) k))
+      (set at (if i (conj outer i) nil))))
+  at)
+
+; Returns the position of the collection that holds the last key of path.
+(defn- locate-parent [tree path]
+  (def outer (slice path 0 -2))
+  (def at (if-let [found (locate tree outer)] (untag tree found)))
+  (assertf (and at (kind? (get-in tree at) :map :vector :list))
+           "no map, vector or list at path %q" outer)
+  at)
+
+; Counts the bytes that do not continue a UTF-8 sequence.
+(defn- count-chars [text]
+  (length (peg/find-all '(range "\x00\x7f" "\xc0\xff") text)))
+
+; Returns the number of characters before the position `at` on its line. The
+; last index can be one past the end of its node.
+(defn- column [tree at]
+  (def buf !"")
+  (var node tree)
+  (each i at
+    (buffer/push! buf (get-in delimiters [(get node 0) 0]))
+    (each child (slice node 1 i) (render-into! buf child))
+    (set node (get node i)))
+  (def newline (last (string/find-all "\n" buf)))
+  (count-chars (if newline (slice buf (inc newline)) buf)))
+
+;;; New text
+
+(defn- spaces [n] (string/repeat " " n))
+
+; Returns the edn text of x for a position col characters into a line. A
+; collection that does not fit in max-width has one entry on each line.
+(defn- layout [x col]
+  (def text (edn/encode x))
+  (defn lines [open close entries]
+    (def inner (+ col (length open)))
+    (string open
+            (string/join (string "\n" (spaces inner)) (map #($ inner) entries))
+            close))
+  (cond
+    (<= (+ col (count-chars text)) max-width) text
+    (map? x)
+      (lines "{" "}"
+             (seq [k :in (sort (keys x))]
+               (def key-text (edn/encode k))
+               (fn [inner]
+                 (string key-text " "
+                         (layout (get x k) (+ inner (count-chars key-text) 1))))))
+    (set? x) (lines "#{" "}" (map (fn [el] #(layout el $)) (sort (vec x))))
+    (vector? x) (lines "[" "]" (map (fn [el] #(layout el $)) x))
+    (tuple? x) (lines "(" ")" (map (fn [el] #(layout el $)) x))
+    text))
+
+(defn- value->node [x col]
+  (get (peg/match grammar (layout x col)) 0))
+
+(defn- whitespace [text] [:whitespace text])
+
+;;; Editing
+
+; Returns the index after the comment that follows index i of node on the same
+; line, or after i if there is no such comment.
+(defn- after-comment [node i]
+  (var j (inc i))
+  (while (and (< j (length node))
+              (not (form? (get node j)))
+              (not (line-break? (get node j)))
+              (not (kind? (get node j) :comment)))
+    (++ j))
+  (if (and (< j (length node)) (kind? (get node j) :comment)) (inc j) (inc i)))
+
+; Adds an entry after the last one of the collection at `at`. make takes the
+; column of the entry and returns its nodes.
+(defn- add-entry [tree at make]
+  (def node (get-in tree at))
+  (def indexes (form-indexes node))
+  (defn insert [i children]
+    (assoc-in tree at [|(slice node 0 i) |children |(slice node i)]))
+  (if (empty? indexes)
+    (let [children (make (column tree (conj at 1)))
+          next-node (get node 1)]
+      (insert 1 (if (or (nil? next-node) (kind? next-node :whitespace))
+                  children
+                  [|children (whitespace " ")])))
+    (do
+      (def own-line? (or (string/find "\n" (render node))
+                         (and (kind? node :map) (= 2 (length indexes)))))
+      (if own-line?
+        (let [col (column tree (conj at (get indexes 0)))]
+          (insert (after-comment node (last indexes))
+                  [(whitespace (string "\n" (spaces col))) |(make col)]))
+        (let [i (inc (last indexes))]
+          (insert i [(whitespace " ") |(make (inc (column tree (conj at i))))]))))))
+
+(defn put
+  """
+  Returns tree with the value at path replaced by x, which is written as edn.
+  path is a vector of keys: a key of a map, or an index of a vector or list. An
+  empty path is the whole value. A path goes through a tag to the form after it.
+
+  A key that the map does not have is added after the last entry, and an index
+  equal to the length of a vector or list adds an element. A new entry is on a
+  line of its own, aligned with the first, if the collection has more than one
+  line or is a map with one entry. Comments and the layout of everything else
+  are unchanged.
+
+  Raises an error if path does not lead to a map, vector or list, if an index is
+  past the end, if a key of a map or its value is nil, or if x is not a value
+  that `edn/encode` accepts without flags.
+  """
+  [tree path x]
+  (if (empty? path)
+    (let [at (locate tree path)]
+      (assoc-in tree at (value->node x (column tree at))))
+    (do
+      (def k (last path))
+      (def parent (locate-parent tree path))
+      (def node (get-in tree parent))
+      (def map-node? (kind? node :map))
+      (when map-node?
+        (assertf (not (or (nil? k) (nil? x))) "a map cannot hold nil at path %q" path))
+      (def i (value-index node k))
+      (cond
+        i (let [at (conj parent i)]
+            (assoc-in tree at (value->node x (column tree at))))
+        map-node?
+          (add-entry tree parent
+                     (fn [col]
+                       (def key-text (edn/encode k))
+                       [(get (peg/match grammar key-text) 0)
+                        (whitespace " ")
+                        (value->node x (+ col (count-chars key-text) 1))]))
+        (= k (length (form-indexes node)))
+          (add-entry tree parent (fn [col] [(value->node x col)]))
+        (errorf "no index %q at path %q" k (slice path 0 -2))))))
+
+(defn- count-breaks [node]
+  (length (string/find-all "\n" (get node 1))))
+
+; Returns the index at which the comments about the entry at index i begin:
+; each is on a line of its own, with no blank line before the entry.
+(defn- before-comments [node i]
+  (var start i)
+  (while (and (> start 3)
+              (line-break? (get node (- start 1)))
+              (= 1 (count-breaks (get node (- start 1))))
+              (kind? (get node (- start 2)) :comment)
+              (line-break? (get node (- start 3))))
+    (-= start 2))
+  start)
+
+; Returns before and after, the children on each side of a removed entry, as
+; one vector. Of the whitespace on each side, the one with more line breaks is
+; left, so that a blank line or the line break that ends a comment remains.
+(defn- close-gap [before after]
+  (def first-entry? (not (find form? before)))
+  (def space-before (if-let [node (last before)] (if (kind? node :whitespace) node)))
+  (def space-after (if-let [node (get after 0)] (if (kind? node :whitespace) node)))
+  (def comment-before?
+    (and space-before (> (length before) 1)
+         (kind? (get before (- (length before) 2)) :comment)))
+  (def joined
+    (cond
+      (and space-before space-after)
+        (if (or first-entry?
+                (and (> (count-breaks space-before) (count-breaks space-after))
+                     (or comment-before? (> (length after) 1))))
+          [|before |(slice after 1)]
+          [|(slice before 0 -2) |after])
+      (and space-before (empty? after) (not comment-before?))
+        (slice before 0 -2)
+      (and space-after (empty? before))
+        (slice after 1)
+      (or space-before space-after (empty? before) (empty? after))
+        [|before |after]
+      [|before (whitespace " ") |after]))
+  (if (every? (map #(kind? $ :whitespace) joined)) [] joined))
+
+(defn remove
+  """
+  Returns tree without the entry at path, which is a path as `put` takes. The
+  entry's comments are removed with it: those on the lines directly above it,
+  and one after it on the same line if no other entry is on that line.
+
+  Raises an error if path is empty or there is no entry at path.
+  """
+  [tree path]
+  (assert (not (empty? path)) "cannot remove the whole value")
+  (def parent (locate-parent tree path))
+  (def node (get-in tree parent))
+  (def i (value-index node (last path)))
+  (assertf i "no entry at path %q" path)
+  (def indexes (form-indexes node))
+  (def entry-start
+    (if (kind? node :map)
+      (get indexes (dec (find-index #(= i $) indexes)))
+      i))
+  (def starts-line?
+    (or (= 1 entry-start)
+        (line-break? (get node (dec entry-start)))
+        (and (= 2 entry-start) (kind? (get node 1) :whitespace))))
+  (def start (before-comments node entry-start))
+  (def end (if starts-line? (after-comment node i) (inc i)))
+  (assoc-in tree parent
+              [(get node 0) |(close-gap (slice node 1 start) (slice node end))]))
+
+; This definition is last because the functions above call the core `get`.
+(defn get :shadow
+  """
+  Returns the value at path in tree, or dflt if there is none. dflt is nil by
+  default. path is a path as `put` takes. A tagged value is mutable.
+  """
+  ([tree path] (get tree path nil))
+  ([tree path dflt]
+    (if-let [at (locate tree path)]
+      (node->value (get-in tree at))
+      dflt)))

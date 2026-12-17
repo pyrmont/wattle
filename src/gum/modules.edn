@@ -1,6 +1,9 @@
 [{:name "args"
   :files ["args.wattle"]
   :help "Parses command-line arguments."}
+ {:name "snip"
+  :files ["snip.wattle"]
+  :help "Edits edn text, leaving comments and layout unchanged."}
  {:name "test"
   :files ["test.wattle"]
   :help "Defines, verifies and collates tests."}]

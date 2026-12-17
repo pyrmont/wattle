@@ -79,6 +79,47 @@ means `help` unless a subcommand has that name or abbreviation.
 whose config never changes can set `:validate?` to `false` in the config to skip
 the check, after running it once with the default.
 
+## Editing edn
+
+`snip.wattle` edits edn text, such as a configuration file, without changing
+the rest of it. Copy `snip.wattle` into a project's `gum/` directory with
+`wattle gum snip`:
+
+```clojure
+(import ./deps/gum/snip :as snip)
+
+(def text """
+          {:name "honeycut" ; not final
+           :version "0.1.0"}
+          """)
+
+(-> (snip/parse text)
+    (snip/put [:version] "0.2.0")
+    (snip/put [:tags] ["edn"])
+    (snip/render))
+; {:name "honeycut" ; not final
+;  :version "0.2.0"
+;  :tags ["edn"]}
+```
+
+`parse` returns a tree that includes whitespace, comments and forms discarded
+with `#_`, and `render` returns the tree's text. `get`, `put` and `remove` take
+a tree and a path, a vector of map keys and of indexes into vectors and lists.
+`put` and `remove` return a new tree. An element of a set has no path.
+
+`put` replaces a value. It also adds a key that a map does not have, and adds
+an element at an index equal to the length of a vector or list. Every
+collection that the path leads through must exist. A new value is written on one
+line if it fits in 80 columns, and otherwise with one entry on each line and
+the keys of maps in order.
+
+`remove` also removes the entry's comments: those on the lines directly above
+it, and one after it on the same line. A comment separated from the entry by a
+blank line is not removed, nor is one on the line of the opening delimiter.
+
+`parse` raises an error for text that `edn/decode` does not accept with the `:t`
+flag, and for collections nested more than a few hundred deep.
+
 ## Tests
 
 `test.wattle` is a test framework. Copy `test.wattle` into a project's `gum/`

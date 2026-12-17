@@ -5,6 +5,9 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Add the Gum module `snip`, which edits edn text by path. Comments, discarded
+  forms and the layout of everything else are unchanged. `wattle gum snip`
+  copies it into a project.
 - Add `update`, `update-in` and `assoc-in`, which return a new vector or map
   with one value replaced. `update-in` and `assoc-in` take a path of keys and
   create a missing nested collection as a map.
