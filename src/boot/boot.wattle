@@ -1921,6 +1921,48 @@
   (def old (get mut key))
   (put! mut key (f old |args)))
 
+(defn update
+  """
+  Returns a new collection in which key is associated with the result of
+  calling f on its value in p, a persistent vector or map. If args are
+  provided, they are passed to f after the value. The value is nil if p does
+  not have key. The result is stored as ^assoc stores it.
+  """
+  [p key f & args]
+  (assoc p key (f (get p key) |args)))
+
+(defn update-in
+  """
+  Returns a new collection in which the value that ks, an indexed type of
+  keys, leads to in p is replaced by the result of calling f on it. p and each
+  collection that ks leads through are persistent vectors or maps. If args are
+  provided, they are passed to f after the value. A missing nested collection
+  is created as a map. Each result is stored as ^assoc stores it. Raises an
+  error if ks is empty.
+  """
+  [p ks f & args]
+  (def last-i (- (length ks) 1))
+  (if (< last-i 0) (error "expected at least 1 key in ks"))
+  (defn update-at [coll i]
+    (def key (get ks i))
+    (def v (get coll key))
+    (assoc coll key
+           (if (= i last-i)
+             (f v |args)
+             (update-at (if (= nil v) {} v) (+ i 1)))))
+  (update-at p 0))
+
+(defn assoc-in
+  """
+  Returns a new collection in which the value that ks, an indexed type of
+  keys, leads to in p is replaced by val. p and each collection that ks leads
+  through are persistent vectors or maps. A missing nested collection is
+  created as a map. Each result is stored as ^assoc stores it. Raises an error
+  if ks is empty.
+  """
+  [p ks val]
+  (update-in p ks (fn [_] val)))
+
 (defn merge!
   """
   Merges multiple dictionaries (tables or maps) into table tab. If a key appears in

@@ -135,7 +135,8 @@
                   [fiber?     "00000000000010000"]
                   [function?  "00000000000001000"]
                   [nfunction? "00000000000000100"]
-                  [abstract?  "00000000000000011"]]
+                  [abstract?  "00000000000000011"]
+                  [set?       "00000000000000001"]]
   (def got (string/join "" (map (fn [x] (if (pred x) "1" "0")) type-values)))
   (assert (= row got) (string/format "%v gives %s, expected %s" pred got row)))
 (assert (boolean? false) "boolean? false")

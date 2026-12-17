@@ -517,8 +517,8 @@ pub fn kindOf(header: *const abi.GCObject) ?Kind {
     };
 }
 
-/// Installs `hash-map`, `hash-set`, `dissoc` and `disj` into the core
-/// environment and registers `core/set`.
+/// Installs `hash-map`, `hash-set`, `map/to-table`, `dissoc`, `disj` and `set?`
+/// into the core environment and registers `core/set`.
 ///
 /// `env` is the environment. This function raises if a registration does.
 pub fn lib(env: *tables.Table) raise.Error!void {
@@ -528,6 +528,7 @@ pub fn lib(env: *tables.Table) raise.Error!void {
         corefn.reg("map/to-table", &nfunMapTotable, @src(), "(map/to-table m)", "Converts a map to a table. Returns a new table."),
         corefn.reg("dissoc", &nfunDissoc, @src(), "(dissoc m & ks)", "Returns a new persistent map without the keys ks. A key not in m is ignored. m is unchanged."),
         corefn.reg("disj", &nfunDisj, @src(), "(disj s & vals)", "Returns a new persistent set without vals. s is unchanged."),
+        corefn.reg("set?", &nfunIsSet, @src(), "(set? x)", "Checks whether x is a set."),
     };
     corefn.install(env, bindings);
     try registry.registerAbstractType(&set_type);
@@ -825,6 +826,12 @@ fn nfunDissoc(argv: []repr.Value) raise.Error!repr.Value {
     var built = copyTree(src);
     for (argv[1..]) |key| removeKey(&built, .map, key, .transient);
     return result(argv[0], src, built, .map);
+}
+
+/// `set?`: whether the argument is a set.
+fn nfunIsSet(argv: []repr.Value) raise.Error!repr.Value {
+    try args_core.fixarity(argv, 1);
+    return wrap.fromBoolean(toTree(argv[0], .set) != null);
 }
 
 /// `map/to-table`: a map's entries copied into a new table.

@@ -5,6 +5,10 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Add `update`, `update-in` and `assoc-in`, which return a new vector or map
+  with one value replaced. `update-in` and `assoc-in` take a path of keys and
+  create a missing nested collection as a map.
+- Add `set?`, which checks whether a value is a set.
 - Allow a `:native` lib in `info.edn` to import modules from Zig packages.
   `:pkgs` declares each package with `:url` and `:hash`, or `:path`, and its
   build options under `:args`. A build of a package with no `:hash` prints
