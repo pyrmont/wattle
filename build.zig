@@ -39,6 +39,7 @@ const test_suites = &[_]Suite{
     .{ .path = "test/suite-array.wattle" },
     .{ .path = "test/suite-artifacts.wattle" },
     .{ .path = "test/suite-asm.wattle" },
+    .{ .path = "test/suite-base64.wattle" },
     .{ .path = "test/suite-boot.wattle" },
     .{ .path = "test/suite-buffer.wattle" },
     .{ .path = "test/suite-apps.wattle", .needs_os = true },

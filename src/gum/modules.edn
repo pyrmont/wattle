@@ -1,6 +1,9 @@
 [{:name "args"
   :files ["args.wattle"]
   :help "Parses command-line arguments."}
+ {:name "base64"
+  :files ["base64.wattle"]
+  :help "Encodes and decodes Base64 text."}
  {:name "snip"
   :files ["snip.wattle"]
   :help "Edits edn text, leaving comments and layout unchanged."}

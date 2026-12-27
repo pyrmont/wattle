@@ -5,6 +5,9 @@ since the most recent release are under Unreleased.
 
 ## Unreleased
 
+- Add the Gum module `base64`, which encodes and decodes Base64 text with the
+  standard or the URL-safe alphabet, with or without padding. `wattle gum
+  base64` copies it into a project.
 - Add the Gum module `snip`, which edits edn text by path. Comments, discarded
   forms and the layout of everything else are unchanged. `wattle gum snip`
   copies it into a project.

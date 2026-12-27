@@ -79,6 +79,28 @@ means `help` unless a subcommand has that name or abbreviation.
 whose config never changes can set `:validate?` to `false` in the config to skip
 the check, after running it once with the default.
 
+## Base64
+
+`base64.wattle` encodes and decodes Base64 text as RFC 4648 defines it. Copy
+`base64.wattle` into a project's `gum/` directory with `wattle gum base64`:
+
+```clojure
+(import ./deps/gum/base64 :as base64)
+
+(base64/encode "hello?>")      ; "aGVsbG8/Pg=="
+(base64/encode "hello?>" :un)  ; "aGVsbG8_Pg"
+(base64/decode "aGVsbG8/Pg==") ; "hello?>"
+```
+
+`encode` and `decode` take a string or a buffer and return a string. The
+optional second argument is a keyword of flags. `:u` selects the URL-safe
+alphabet, which has `-` and `_` in place of `+` and `/`. `:n` omits the `=`
+padding.
+
+`decode` raises an error for text that `encode` does not return for the same
+flags. This includes text with whitespace or line breaks, padded text with
+`:n`, and text whose unused final bits are not zero.
+
 ## Editing edn
 
 `snip.wattle` edits edn text, such as a configuration file, without changing

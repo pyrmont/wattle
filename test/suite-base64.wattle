@@ -1,0 +1,65 @@
+(import ./helper :prefix "" :exit true)
+(start-suite)
+(import ../src/gum/base64 :as base64)
+
+; The test vectors of RFC 4648, section 10
+
+(each [plain text bare] [["" "" ""]
+                         ["f" "Zg==" "Zg"]
+                         ["fo" "Zm8=" "Zm8"]
+                         ["foo" "Zm9v" "Zm9v"]
+                         ["foob" "Zm9vYg==" "Zm9vYg"]
+                         ["fooba" "Zm9vYmE=" "Zm9vYmE"]
+                         ["foobar" "Zm9vYmFy" "Zm9vYmFy"]]
+  (assert (= text (base64/encode plain)) (string "encode " plain))
+  (assert (= plain (base64/decode text)) (string "decode " text))
+  (assert (= bare (base64/encode plain :n)) (string "encode without padding " plain))
+  (assert (= plain (base64/decode bare :n)) (string "decode without padding " bare)))
+
+; Alphabets
+
+(assert (= "+/+/" (base64/encode "\xFB\xFF\xBF")) "the standard alphabet")
+(assert (= "-_-_" (base64/encode "\xFB\xFF\xBF" :u)) "the URL-safe alphabet")
+(assert (= "\xFB\xFF\xBF" (base64/decode "-_-_" :u)) "decode the URL-safe alphabet")
+(assert (= "_w==" (base64/encode "\xFF" :u)) "the URL-safe alphabet is padded")
+(assert (= "_w" (base64/encode "\xFF" :un) (base64/encode "\xFF" :nu)) "flags combine in either order")
+(assert-error "standard text with :u" (base64/decode "+/+/" :u))
+(assert-error "URL-safe text without :u" (base64/decode "-_-_"))
+
+; Arguments
+
+(assert (= "Zm9v" (base64/encode !"foo")) "encode a buffer")
+(assert (= "foo" (base64/decode !"Zm9v")) "decode a buffer")
+(assert (string? (base64/decode !"Zm9v")) "decode returns a string")
+(assert-error "encode a number" (base64/encode 1))
+(assert-error "decode nil" (base64/decode nil))
+(assert-error "an unknown flag in encode" (base64/encode "a" :x))
+(assert-error "an unknown flag in decode" (base64/decode "Zg==" :ux))
+(assert-error "flags that are not a keyword" (base64/encode "a" "u"))
+
+; Invalid text
+
+(assert-error-value "an invalid byte is reported with its index"
+  "invalid base64: unexpected byte at index 2"
+  (base64/decode "Zm!v"))
+(each text ["Z" "Zg" "Zg=" "Zm9vY" "=" "==" "====" "Z===" "Zg==Zg==" "Zg=v" "=g=="
+            "Zm9v\n" "Zm9v\nZg=" " Zm9" "Zm9\0" "Zm9\xFF"]
+  (assert-error (string/format "decode %q" text) (base64/decode text)))
+(each text ["Z" "Zg==" "Zm8=" "Zm9vY" "Zm9v="]
+  (assert-error (string/format "decode %q without padding" text) (base64/decode text :n)))
+(each text ["Zh==" "Zm9="]
+  (assert-error (string/format "unused bits in %q" text) (base64/decode text)))
+(assert-error "unused bits without padding" (base64/decode "Zh" :n))
+
+; Round trips
+
+(def all-bytes (string/from-bytes |(range 256)))
+(def rng (math/rng 64))
+(each flags [(keyword "") :u :n :un]
+  (assert (= all-bytes (base64/decode (base64/encode all-bytes flags) flags)) "every byte")
+  (for len 0 100
+    (def plain (string (math/rng-buffer rng len)))
+    (def text (base64/encode plain flags))
+    (assert (= plain (base64/decode text flags)) (string/format "round trip of %q" plain))))
+
+(end-suite)

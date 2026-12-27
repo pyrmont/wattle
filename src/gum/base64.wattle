@@ -1,0 +1,111 @@
+; A library for encoding and decoding Base64 text, as RFC 4648 defines it
+;
+; `encode` and `decode` take the same flags, and `decode` accepts only the text
+; that `encode` returns for those flags. Each byte sequence therefore has
+; exactly one encoding, and `decode` refuses line breaks, missing padding and
+; unused bits that are not zero.
+
+(def- standard "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+(def- url-safe "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+(def- pad-byte (get "=" 0))
+
+; Returns a table from each byte of alphabet to its index.
+(defn- index-bytes [alphabet]
+  (def res !{})
+  (for i 0 (length alphabet) (put! res (get alphabet i) i))
+  res)
+
+(def- standard-values (index-bytes standard))
+(def- url-safe-values (index-bytes url-safe))
+
+; Returns whether flags has `:u` and whether it has `:n`.
+(defn- parse-flags [flags]
+  (assertf (keyword? flags) "expected a keyword of flags, got %q" flags)
+  (var url? false)
+  (var bare? false)
+  (each c flags
+    (cond
+      (= c (get "u" 0)) (set url? true)
+      (= c (get "n" 0)) (set bare? true)
+      (errorf "unknown flag in %q" flags)))
+  [url? bare?])
+
+(defn encode
+  """
+  Encodes x, a string or buffer, as Base64 text and returns a string. flags is
+  a keyword of characters. `:u` uses the URL-safe alphabet, which has `-` and
+  `_` in place of `+` and `/`. `:n` omits the `=` padding. Raises an error if x
+  is not a byte sequence or flags has any other character.
+  """
+  ([x] (encode x (keyword "")))
+  ([x flags]
+    (assertf (bytes? x) "expected a string or buffer, got %q" x)
+    (def [url? bare?] (parse-flags flags))
+    (def alphabet (if url? url-safe standard))
+    (def len (length x))
+    (def buf (buffer/new (* 4 (math/ceil (/ len 3)))))
+    (var i 0)
+    (while (< i len)
+      (def left (- len i))
+      (def a (get x i))
+      (def b (if (> left 1) (get x (+ i 1)) 0))
+      (def c (if (> left 2) (get x (+ i 2)) 0))
+      (buffer/push! buf
+                    (get alphabet (brshift a 2))
+                    (get alphabet (bor (blshift (band a 0x03) 4) (brshift b 4))))
+      (cond
+        (> left 1)
+          (buffer/push! buf (get alphabet (bor (blshift (band b 0x0F) 2) (brshift c 6))))
+        (not bare?)
+          (buffer/push! buf pad-byte))
+      (cond
+        (> left 2)
+          (buffer/push! buf (get alphabet (band c 0x3F)))
+        (not bare?)
+          (buffer/push! buf pad-byte))
+      (+= i 3))
+    (string buf)))
+
+; Returns the length of x without its padding. Raises an error if the padding
+; is not what `encode` writes.
+(defn- content-length [x bare?]
+  (def len (length x))
+  (cond
+    bare? len
+    (not= 0 (% len 4)) (errorf "invalid base64: length %d is not a multiple of 4" len)
+    (= 0 len) 0
+    (not= pad-byte (get x (- len 1))) len
+    (not= pad-byte (get x (- len 2))) (- len 1)
+    (- len 2)))
+
+(defn decode
+  """
+  Decodes x, a string or buffer of Base64 text, and returns a string. flags is
+  a keyword of characters, as ^encode takes. `:u` reads the URL-safe alphabet.
+  `:n` reads text without padding, and padding is then an error. Raises an
+  error if x is not text that ^encode returns for the same flags. Whitespace is
+  not accepted.
+  """
+  ([x] (decode x (keyword "")))
+  ([x flags]
+    (assertf (bytes? x) "expected a string or buffer, got %q" x)
+    (def [url? bare?] (parse-flags flags))
+    (def alphabet-values (if url? url-safe-values standard-values))
+    (def len (content-length x bare?))
+    (assertf (not= 1 (% len 4)) "invalid base64: truncated at index %d" len)
+    (def buf (buffer/new (math/floor (/ (* 3 len) 4))))
+    ; `acc` has the bits read and not yet written, and `bits` is their number.
+    (var acc 0)
+    (var bits 0)
+    (for i 0 len
+      (def val (get alphabet-values (get x i)))
+      (assertf val "invalid base64: unexpected byte at index %d" i)
+      (set acc (bor (blshift acc 6) val))
+      (+= bits 6)
+      (when (>= bits 8)
+        (-= bits 8)
+        (buffer/push! buf (brshift acc bits))
+        (set acc (band acc (dec (blshift 1 bits))))))
+    (assertf (= 0 acc) "invalid base64: unused bits are not zero at index %d" (dec len))
+    (string buf)))
