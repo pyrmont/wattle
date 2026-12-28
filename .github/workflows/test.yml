@@ -41,6 +41,10 @@ jobs:
 
   # The whole graph: `zig build test` outright, as the `glibc` job runs it.
   #
+  # The macOS jobs run on Namespace, and the label names a runner profile in the
+  # Namespace dashboard. GitHub cancels a job that is not assigned one of its own
+  # macOS runners within 15 minutes, and those runners are often short.
+  #
   # arm64 only. The `macos-15-intel` entry was dropped: Apple no longer
   # supports the platform, and the entry was three times slower than any other
   # in the matrix. x86-64 still executes on the two native Linux jobs, and
@@ -50,7 +54,7 @@ jobs:
   # it needs Rosetta.
   macos:
     name: Runs macOS
-    runs-on: macos-latest
+    runs-on: namespace-profile-tahoe-m4pro
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -189,7 +193,7 @@ jobs:
   # not a formality.
   optimize:
     name: Runs macOS (${{ matrix.mode }})
-    runs-on: macos-latest
+    runs-on: namespace-profile-tahoe-m4pro
     timeout-minutes: 10
     strategy:
       fail-fast: false
